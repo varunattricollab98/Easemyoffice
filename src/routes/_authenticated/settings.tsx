@@ -1,3 +1,4 @@
+import { AdditionalPages, SidebarCustomization } from "@/components/sidebar-customization";
 import { createFileRoute } from "@tanstack/react-router";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -61,9 +62,11 @@ function SettingsPage() {
       { id: "notifications", label: "Notifications", icon: BellIcon },
       { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
       { id: "backup", label: "Backup & Data", icon: Database },
+      { id: "additional", label: "Additional Pages", icon: Building2 },
     ];
     if (isAdmin) {
       base.push({ id: "admin", label: "Admin", icon: Building2 });
+      base.push({ id: "sidebar", label: "Sidebar Customization", icon: Palette });
     }
     base.push({ id: "account", label: "Account", icon: LogOut });
     return base;
@@ -118,6 +121,8 @@ function SettingsPage() {
             </>
           )}
           {activeSection === "backup" && <BackupCard />}
+          {activeSection === "additional" && <AdditionalPages />}
+          {activeSection === "sidebar" && isAdmin && <SidebarCustomization />}
           {activeSection === "admin" && isAdmin && (
             <>
               <OrgDefaultsCard />
