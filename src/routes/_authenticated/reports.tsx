@@ -1,3 +1,4 @@
+import { LeadQualityReport } from "@/components/lead-quality-report";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -523,6 +524,8 @@ function ReportsPage() {
           <Link to="/settings"><Mail className="h-4 w-4 mr-2" />Email schedules</Link>
         </Button>
       </div>
+
+      <LeadQualityReport />
 
       {/* Global filters */}
       <Card className="shadow-sm">
