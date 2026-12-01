@@ -2,6 +2,8 @@ import { Link, useLocation } from "@tanstack/react-router";
 import {
   LogOut, Building2, ChevronDown, Bell,
 } from "lucide-react";
+import { useSidebarLayout } from "@/lib/use-sidebar-layout";
+import { filterSidebar } from "@/lib/sidebar-layout";
 import { useAuth } from "@/lib/auth";
 import {
   NAV_TREE,
@@ -136,7 +138,8 @@ function SidebarGroup({
 export function AppSidebar() {
   const { isAdmin, signOut, user, roles } = useAuth();
   const loc = useLocation();
-  const nodes = visibleNodes(NAV_TREE, roles, isAdmin);
+  const layout = useSidebarLayout();
+  const nodes = filterSidebar(visibleNodes(NAV_TREE, roles, isAdmin), layout.data ?? {});
 
   const unreadCount = useUnreadCount(user?.id);
 
@@ -291,11 +294,12 @@ export function MobileTabBar() {
   const pwa = usePwaInstall();
   const [moreOpen, setMoreOpen] = useState(false);
 
-  // Everything this user may open, in sidebar order (flattened from the tree).
+  const layout = useSidebarLayout();
+  // Everything visible in the configured navigation.
   const all = useMemo(() => {
     const visible = visibleNodes(NAV_TREE, roles, isAdmin);
-    return flattenNodes(visible);
-  }, [roles, isAdmin]);
+    return flattenNodes(filterSidebar(visible, layout.data ?? {}));
+  }, [roles, isAdmin, layout.data]);
 
   // Four direct tabs + "More". Attendance is always a tab: most punches happen
   // on a phone. The work tab depends on the role.
