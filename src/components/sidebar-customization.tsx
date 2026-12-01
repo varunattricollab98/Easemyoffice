@@ -5,11 +5,11 @@ import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { NAV_TREE, visibleNodes } from "@/lib/nav";
 import { useSidebarLayout } from "@/lib/use-sidebar-layout";
-import { editableItems, isFixedNav, placementFor, settingsPages, sidebarKey, normalizeLayout, type SidebarAudience, type SidebarLayout, type Placement } from "@/lib/sidebar-layout";
+import { editableItems, isFixedNav, placementFor, settingsPages, sidebarKey, normalizeLayout, type SidebarAudience, type SidebarLayout } from "@/lib/sidebar-layout";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 
 export function AdditionalPages() {
@@ -47,10 +47,16 @@ function LayoutEditor({audience}:{audience:SidebarAudience}) {
   });
   const ready=layout.isSuccess&&!save.isPending;
   const items=editableItems(audience).filter(p=>p.label.toLowerCase().includes(search.toLowerCase())||p.to.includes(search.toLowerCase()));
-  return <Card><CardHeader><CardTitle className="text-base">Customize {audience==="admin"?"admin":"sales team"} navigation</CardTitle><CardDescription>Shared across the selected team and devices. Hidden pages remain accessible through authorized links or search. Dashboard, Settings and Attendance always remain available.</CardDescription></CardHeader><CardContent className="space-y-3">
+  return <Card><CardHeader><CardTitle className="text-base">Customize {audience==="admin"?"admin":"sales team"} navigation</CardTitle><CardDescription>Shared across the selected team and devices. Select the pages to keep in the sidebar. Unchecked pages move to Settings → Additional Pages. Dashboard, Settings and Attendance always remain available.</CardDescription></CardHeader><CardContent className="space-y-3">
     {layout.isError&&<p className="text-sm text-destructive">Could not load saved settings. No changes can be saved until they load.</p>}
     <Input placeholder="Find a page…" value={search} onChange={e=>setSearch(e.target.value)}/>
-    <div className="space-y-1">{items.map(p=><div key={p.to} className="flex items-center justify-between gap-3 border-b py-2"><div className="flex items-center gap-2 min-w-0"><p.icon className="h-4 w-4 shrink-0"/><span className="text-sm truncate">{p.label}</span></div><Select value={placementFor(current,p.to)} onValueChange={v=>setDraft({...current,[p.to]:v as Placement})} disabled={!ready||isFixedNav(p.to)}><SelectTrigger className="w-36 shrink-0"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="sidebar">Sidebar</SelectItem><SelectItem value="settings">Under Settings</SelectItem><SelectItem value="hidden">Hidden</SelectItem></SelectContent></Select></div>)}</div>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" disabled={!ready} onClick={()=>setDraft({})}>Select all</Button>
+      <Button size="sm" variant="outline" disabled={!ready} onClick={()=>setDraft(Object.fromEntries(editableItems(audience).filter(p=>!isFixedNav(p.to)).map(p=>[p.to,"settings" as const])))}>Deselect all</Button>
+      <span className="text-xs text-muted-foreground">{editableItems(audience).filter(p=>placementFor(current,p.to)==="sidebar").length} of {editableItems(audience).length} selected</span>
+    </div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">{items.map(p=><label key={p.to} className="flex items-center gap-3 rounded-lg border p-3 cursor-pointer"><Checkbox checked={placementFor(current,p.to)==="sidebar"} onCheckedChange={v=>setDraft(old=>({...(old??layout.data??{}),[p.to]:v===true?"sidebar":"settings"}))} disabled={!ready||isFixedNav(p.to)}/><p.icon className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 text-sm">{p.label}{isFixedNav(p.to)&&<span className="block text-xs text-muted-foreground">Always visible</span>}</span></label>)}</div>
+    <p className="text-xs text-muted-foreground">Unchecked pages remain accessible in Additional Pages. Existing permissions do not change.</p>
     <div className="flex flex-wrap gap-2"><Button disabled={!ready||draft===null} onClick={()=>save.mutate()}>Save layout</Button><Button variant="outline" disabled={!ready} onClick={()=>setDraft({})}>Restore defaults</Button><Button variant="ghost" disabled={save.isPending||draft===null} onClick={()=>setDraft(null)}>Discard changes</Button></div>
   </CardContent></Card>;
 }
