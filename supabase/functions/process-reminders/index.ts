@@ -17,8 +17,9 @@
 //   (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected automatically and
 //    are used to record each send in the public.email_log table)
 //
-// Every scheduled client reminder is also copied to the sales archive mailbox.
-// Existing rate limits and email_log tracking are unchanged.
+// NOTE: the shared-inbox BCC (formerly CRM_BCC_EMAIL) has been removed. Reminder
+// sends previously BCC'd contact@easemyoffice.in, which flooded the inbox when
+// many followups fired. Sends are now recorded in email_log instead.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -47,7 +48,8 @@ const MAX_PER_HOUR = 50;
 
 // Invisible marker embedded in every CRM-sent email (hidden-preheader style,
 // which Gmail indexes for its preview snippet). Set a Gmail filter
-// (Has the words: EMO-CRM-SENT) to reliably label these as "CRM-Sent".
+// (Has the words: EMO-CRM-SENT) to reliably label these as "CRM-Sent". Kept
+// even though the shared-inbox BCC is gone: it is invisible and harmless.
 const CRM_MARKER = `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">EMO-CRM-SENT</div>`;
 
 // Split a single/comma-separated recipient string into a clean list.
@@ -89,9 +91,6 @@ async function sendEmail(toList: string[], subject: string, message: string, isH
   const html = bodyHtml + CRM_MARKER;
   const from = safeFrom(fromOverride) ?? FROM_EMAIL;
   const payload: Record<string, unknown> = { from, to: toList, subject, html };
-  if (!toList.some(email => email.toLowerCase() === "contact@easemyoffice.in")) {
-    payload.bcc = ["contact@easemyoffice.in"];
-  }
   if (!isHtml) payload.text = message;
   if (attachments && attachments.length) payload.attachments = attachments;
   const res = await fetch("https://api.resend.com/emails", {
@@ -177,7 +176,7 @@ Deno.serve(async (req) => {
           if (signed?.signedUrl) attList.push({ filename: a.name, path: signed.signedUrl });
         }
         const resendId = await sendEmail(recipients(r.to_email), r.subject, r.message, !!r.is_html, attList, r.from_email);
-        // Record the send in email_log as well as the shared-inbox copy.
+        // Record the send in email_log (replaces the old shared-inbox BCC).
         // Best-effort: a logging failure must never block the reminder pipeline.
         try {
           await supabase.from("email_log").insert({
