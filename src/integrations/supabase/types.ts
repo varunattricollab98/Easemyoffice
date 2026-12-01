@@ -14,6 +14,12 @@ export type Database = {
   }
   public: {
     Tables: {
+      lead_quality_assessments: {
+        Row: { id: string; lead_id: string; quality: string; reason: string; rated_by: string; rated_at: string }
+        Insert: { id?: string; lead_id: string; quality: string; reason?: string; rated_by?: string; rated_at?: string }
+        Update: { id?: string; lead_id?: string; quality?: string; reason?: string; rated_by?: string; rated_at?: string }
+        Relationships: [{ foreignKeyName: "lead_quality_assessments_lead_id_fkey"; columns: ["lead_id"]; isOneToOne: false; referencedRelation: "leads"; referencedColumns: ["id"] }]
+      }
       app_settings: {
         Row: {
           key: string
@@ -1147,6 +1153,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      lead_quality_report: { Args: { p_from: string | null; p_to: string | null }; Returns: { source: string; assigned_to: string | null; quality: string; total: number }[] }
       clear_demo_data: { Args: never; Returns: undefined }
       find_duplicate_lead: {
         Args: { p_mobile: string; p_email: string }
