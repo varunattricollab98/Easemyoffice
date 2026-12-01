@@ -8,8 +8,7 @@
  * - Premium HTML email template matching the master EaseMyOffice design
  * - Preview before send
  * - Signature auto-append from the logged-in user's profile
- * - From: EaseMyOffice; BCC'd to the shared inbox (contact@easemyoffice.in) so the
- *   quotation appears in Gmail Sent, and also recorded in email_log
+ * - Mandatory shared mailbox copy and email_log record
  */
 
 import { useState, useMemo, useEffect } from "react";
@@ -31,7 +30,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Send, Loader2, Eye, ArrowLeft, FileText, X, ChevronsUpDown, Plus } from "lucide-react";
-import { parseEmailList } from "@/lib/email-utils";
+import { quotationBcc, QUOTATION_COPY_EMAIL } from "@/lib/email-utils";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { getSheetPlans, type PlanRow } from "@/lib/bookings-sheet";
@@ -837,9 +836,8 @@ export function SendQuotationDialog({
   const [extraToEmails, setExtraToEmails] = useState<string[]>([]);
   const [newToEmail, setNewToEmail] = useState("");
   const [ccEmails, setCcEmails] = useState("");
-  // BCC was fixed to the shared inbox in code; it is now editable so a
-  // second internal copy can be added, or the copy dropped entirely.
-  const [bccEmails, setBccEmails] = useState(bccEmail);
+  // The shared mailbox and department copy are mandatory. Additional BCC is editable.
+  const [bccEmails, setBccEmails] = useState("");
 
   // Single-state convenience: when exactly one state is chosen we keep the
   // classic single-state + optional-city behavior.
@@ -873,6 +871,7 @@ export function SendQuotationDialog({
       setExtraToEmails([]);
       setNewToEmail("");
       setCcEmails("");
+      setBccEmails("");
     }
   }, [open, defaultState, defaultCity]);
 
@@ -883,11 +882,11 @@ export function SendQuotationDialog({
     const list = [clientEmail, ...extraToEmails].map((e) => e.trim()).filter(Boolean);
     return Array.from(new Set(list));
   }, [clientEmail, extraToEmails]);
-  const bccList = useMemo(() => parseEmailList(bccEmails), [bccEmails]);
   const ccList = useMemo(
     () => Array.from(new Set(ccEmails.split(",").map((e) => e.trim()).filter((e) => isEmailStr(e)))),
     [ccEmails],
   );
+  const bccList = useMemo(() => quotationBcc(bccEmail, bccEmails, allToEmails, ccList), [bccEmail, bccEmails, allToEmails, ccList]);
   const addToEmail = () => {
     const e = newToEmail.trim();
     if (!e) return;
@@ -1070,7 +1069,7 @@ export function SendQuotationDialog({
           html: emailHtml,
           from: fromEmail,
           replyTo: user?.email,
-          // Keep a BCC so the quotation appears in the sender mailbox's Sent folder.
+          // Mandatory company archive copy; additional department recipients retained.
           bcc: bccList.length ? bccList : undefined,
           // Link the send in email_log (the edge function writes the row).
           lead_id: leadId,
@@ -1254,13 +1253,14 @@ export function SendQuotationDialog({
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">
-                BCC <span className="text-muted-foreground">(optional, comma-separated)</span>
+                Additional BCC <span className="text-muted-foreground">(optional, comma-separated)</span>
               </Label>
               <Input
                 value={bccEmails}
                 onChange={(e) => setBccEmails(e.target.value)}
-                placeholder="contact@easemyoffice.in"
+                placeholder="additional@example.com"
               />
+              <p className="text-xs text-muted-foreground">Company copy: {QUOTATION_COPY_EMAIL} (always included). {bccEmail && bccEmail.toLowerCase() !== QUOTATION_COPY_EMAIL ? `Department copy: ${bccEmail}.` : ""}</p>
             </div>
 
             {/* State (multi-select) */}
@@ -1485,8 +1485,8 @@ export function SendQuotationDialog({
               <div><b>To:</b> {allToEmails.join(", ")}</div>
               {ccList.length > 0 && <div><b>CC:</b> {ccList.join(", ")}</div>}
               <div><b>Subject:</b> {subject}</div>
-              <div><b>From:</b> EaseMyOffice &lt;contact@easemyoffice.in&gt;</div>
-              <div><b>BCC:</b> contact@easemyoffice.in</div>
+              <div><b>From:</b> {fromEmail}</div>
+              <div><b>BCC:</b> {bccList.join(", ") || "Already included in To/CC"}</div>
               <div><b>Quote ID:</b> {quoteId}</div>
               <div><b>Valid until:</b> {validityDate}</div>
               <div><b>Signature:</b> {profile?.full_name || "Team EaseMyOffice"}</div>

@@ -9,9 +9,9 @@
 //   (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected automatically and
 //    are used to record each send in the public.email_log table)
 //
-// NOTE: the shared-inbox BCC (formerly CRM_BCC_EMAIL) is no longer applied by
-// default. Sends are now recorded in the email_log table instead of being
-// copied to a mailbox. A caller may still opt in per-send by passing `bcc`.
+// Every client-facing send includes the sales archive mailbox in BCC.
+// Caller-supplied department copies are preserved. Internal reports and HR
+// notifications use separate functions and are not copied here.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -30,10 +30,8 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 // Invisible marker embedded in every CRM-sent email (hidden-preheader style,
-// which Gmail indexes for its preview snippet). Kept even though the default
-// shared-inbox BCC is gone: it is invisible/harmless, and a caller who opts
-// back into BCC (by passing `bcc`) can still Gmail-filter on it
-// (Has the words: EMO-CRM-SENT).
+// which Gmail indexes for its preview snippet). Gmail can filter archive
+// copies using Has the words: EMO-CRM-SENT.
 const CRM_MARKER = `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">EMO-CRM-SENT</div>`;
 
 function escHtml(s: unknown) {
@@ -91,10 +89,16 @@ Deno.serve(async (req) => {
     // CC accepts a single address, a comma-separated string, or an array.
     const ccList = toEmailList(cc);
     if (ccList.length) payload.cc = Array.from(new Set(ccList));
-    // BCC is now strictly opt-in: only what the caller explicitly passes. No
-    // shared-inbox copy is added by default anymore.
-    const bccList = toEmailList(bcc);
-    if (bccList.length) payload.bcc = Array.from(new Set(bccList));
+    // Always archive client-facing sales messages, including when BCC is blank.
+    // Avoid duplicate envelope recipients across To/CC/BCC, case-insensitively.
+    const seen = new Set([...toList, ...ccList].map(email => email.toLowerCase()));
+    const bccList = ["contact@easemyoffice.in", ...toEmailList(bcc)].filter(email => {
+      const key = email.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (bccList.length) payload.bcc = bccList;
     if (Array.isArray(attachments) && attachments.length) {
       payload.attachments = attachments
         .filter((a: any) => a && a.filename && a.path)
