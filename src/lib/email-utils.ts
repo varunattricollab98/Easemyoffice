@@ -83,3 +83,13 @@ export function everyEmailValid(value: string | null | undefined): boolean {
 export function clientRecipients(...values: (string | null | undefined)[]): string[] {
   return dedupeEmails(values).filter((e) => isEmailAddress(e));
 }
+
+/** Required internal quotation copy, plus any department and optional copies.
+ * An address already in To/CC receives its copy there; never send it twice.
+ */
+export const QUOTATION_COPY_EMAIL = "contact@easemyoffice.in";
+export function quotationBcc(departmentCopy: string | undefined, additional: string, to: string[], cc: string[]): string[] {
+  const existing = new Set([...to, ...cc].map(e => e.trim().toLowerCase()));
+  return dedupeEmails([QUOTATION_COPY_EMAIL, ...parseEmailList(departmentCopy), ...parseEmailList(additional)])
+    .filter(e => !existing.has(e.toLowerCase()));
+}
