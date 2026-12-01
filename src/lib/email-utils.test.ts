@@ -13,6 +13,7 @@ import {
   everyEmailValid,
   isEmailAddress,
   parseEmailList,
+  quotationBcc,
 } from "./email-utils";
 
 describe("isEmailAddress", () => {
@@ -123,5 +124,17 @@ describe("clientRecipients", () => {
   it("is empty when the record has no usable address", () => {
     // Callers use this to refuse the send rather than call Resend with nothing.
     expect(clientRecipients(null, undefined, "")).toEqual([]);
+  });
+});
+
+describe("quotationBcc", () => {
+  it("keeps the contact mailbox even if optional BCC is cleared", () => {
+    expect(quotationBcc(undefined, "", ["client@example.com"], [])).toEqual(["contact@easemyoffice.in"]);
+  });
+  it("retains department copies and deduplicates additional recipients", () => {
+    expect(quotationBcc("renewals@easemyoffice.in", "CONTACT@EASEMYOFFICE.IN, contact@easemyoffice.in, renewals@easemyoffice.in, extra@example.com", [], [])).toEqual(["contact@easemyoffice.in", "renewals@easemyoffice.in", "extra@example.com"]);
+  });
+  it("does not duplicate addresses already in To or CC", () => {
+    expect(quotationBcc("renewals@easemyoffice.in", "client@example.com", ["CLIENT@example.com"], ["CONTACT@EASEMYOFFICE.IN", "renewals@easemyoffice.in"])).toEqual([]);
   });
 });
