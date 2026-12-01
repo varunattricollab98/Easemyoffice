@@ -9,6 +9,7 @@ import { KpiStrip, resetWidgetLayout } from "@/components/dashboard/widget-grid"
 // primary block, and it only depends on react-query + shadcn/lucide, all of
 // which are already in this bundle. Lazy-loading it just bought a skeleton
 // flash on the one section the team opens the dashboard to see.
+import { ManagementLeadCounts } from "@/components/dashboard/management-lead-counts";
 import { HeroOfMonth } from "@/components/dashboard/hero-of-month";
 
 // Lazy-load WidgetGrid — it pulls in react-grid-layout (~60KB) which is only
@@ -222,7 +223,8 @@ function DashboardPage() {
         )}
         <div className="p-5 md:p-10 max-w-[1400px] mx-auto">
           <Suspense fallback={<div className="p-8 text-sm text-muted-foreground">Loading…</div>}>
-            <AdminCommandCenter />
+            <ManagementLeadCounts />
+            <div className="mt-5"><AdminCommandCenter /></div>
           </Suspense>
         </div>
       </div>
@@ -296,6 +298,8 @@ function DashboardPage() {
           {/* Attendance LOGIN / LOGOUT right on Home, top right. */}
           <QuickPunch />
         </div>
+
+        {isAdmin && <ManagementLeadCounts />}
 
         {/* Actions bar */}
         <div className="lift-in flex flex-wrap items-center justify-between gap-3" style={{ "--i": 1 } as React.CSSProperties}>
