@@ -18,7 +18,7 @@ export function normalizeLayout(value: unknown): SidebarLayout {
   for (const item of flattenNodes(NAV_TREE)) {
     if (isFixedNav(item.to)) continue;
     const v = (value as Record<string, unknown>)[item.to];
-    if (v === "settings" || v === "hidden") result[item.to] = v;
+    if (v === "settings" || v === "hidden") result[item.to] = "settings";
   }
   return result;
 }
