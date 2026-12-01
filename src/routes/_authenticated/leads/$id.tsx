@@ -40,6 +40,7 @@ import { handleStageChange, stopAllFollowUps, triggerStageReminder } from "@/lib
 import { logAudit } from "@/lib/audit";
 import { FollowupConfigDialog } from "@/components/followup-config-dialog";
 import { SendQuotationDialog } from "@/components/send-quotation-dialog";
+import { LeadQualityCard } from "@/components/lead-quality";
 import { EmailStatusRow } from "@/components/email-status-row";
 import type { EmailConfig } from "@/components/followup-config-dialog";
 import { canConvertLead, leadToBookingPrefill } from "@/lib/lead-to-booking";
@@ -411,6 +412,7 @@ function LeadDetailPage() {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-4">
+        <LeadQualityCard key={id} leadId={id} assignedTo={lead.assigned_to} createdBy={lead.created_by} />
         <Card className="lg:col-span-2">
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-3">
