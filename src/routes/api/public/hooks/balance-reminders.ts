@@ -36,7 +36,7 @@ async function sendWhatsApp(to: string, body: string): Promise<{ ok: boolean; er
   return { ok: true };
 }
 
-async function sendEmail(to: string, subject: string, html: string, archiveClient = false): Promise<{ ok: boolean; error?: string }> {
+async function sendEmail(to: string, subject: string, html: string): Promise<{ ok: boolean; error?: string }> {
   const lovable = process.env.LOVABLE_API_KEY;
   const resend = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM_EMAIL || "EaseMyOffice <onboarding@resend.dev>";
@@ -49,7 +49,7 @@ async function sendEmail(to: string, subject: string, html: string, archiveClien
       "X-Connection-Api-Key": resend,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ from, to: [to], subject, html, ...(archiveClient && to.trim().toLowerCase() !== "contact@easemyoffice.in" ? { bcc: ["contact@easemyoffice.in"] } : {}) }),
+    body: JSON.stringify({ from, to: [to], subject, html }),
   });
   if (!res.ok) return { ok: false, error: `resend_${res.status}` };
   return { ok: true };
@@ -137,7 +137,6 @@ export const Route = createFileRoute("/api/public/hooks/balance-reminders")({
             b.email_id,
             `Payment reminder: ${code} balance ${fmtINR(balance)} due`,
             `<p>Hi ${b.client_name},</p><p>${clientMsg}</p><p>— EaseMyOffice Team</p>`,
-            true,
           );
 
           // Sales agent
