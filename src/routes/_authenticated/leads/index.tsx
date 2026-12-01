@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { leadPeriodBounds } from "@/lib/lead-periods";
 import { getErrorMessage } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -196,13 +197,9 @@ function LeadsListPage() {
       const now = new Date();
       let from: Date | null = null;
       let to: Date | null = null;
-      if (dateRange === "today") {
-        from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      } else if (dateRange === "this_week") {
-        const day = now.getDay();
-        from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - day);
-      } else if (dateRange === "this_month") {
-        from = new Date(now.getFullYear(), now.getMonth(), 1);
+      const calendar = leadPeriodBounds(dateRange, now);
+      if (calendar) {
+        return query.gte("created_at", calendar.from).lt("created_at", calendar.until);
       } else if (dateRange === "last_month") {
         from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
         to = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
@@ -552,6 +549,7 @@ function LeadsListPage() {
             <SelectContent>
               <SelectItem value="all">All time</SelectItem>
               <SelectItem value="today">Today</SelectItem>
+              <SelectItem value="yesterday">Yesterday</SelectItem>
               <SelectItem value="this_week">This week</SelectItem>
               <SelectItem value="last_7d">Last 7 days</SelectItem>
               <SelectItem value="this_month">This month</SelectItem>
