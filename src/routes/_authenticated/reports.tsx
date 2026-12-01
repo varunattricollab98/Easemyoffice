@@ -1,3 +1,4 @@
+import { fetchAllReportRows } from "@/lib/report-pagination";
 import { LeadQualityReport } from "@/components/lead-quality-report";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -90,6 +91,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 function ReportsPage() {
   const { isAdmin, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reload, setReload] = useState(0);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -114,31 +117,41 @@ function ReportsPage() {
 
   useEffect(() => {
     if (authLoading || !isAdmin) return;
+    let active = true;
+    setLoading(true);
+    setLoadError(false);
     (async () => {
-      setLoading(true);
-      const [l, f, p, r, la, bk] = await Promise.all([
-        supabase.from("leads").select(
-          "id, lead_code, client_name, mobile, email, company_name, service_required, stage, interest, score, assigned_to, created_by, next_follow_up_at, last_activity_at, created_at",
-        ),
-        supabase.from("follow_ups").select(
-          "id, lead_id, owner_id, action, due_at, status, completed_at, created_at",
-        ),
-        supabase.from("profiles").select("id, full_name, email, department"),
-        supabase.from("user_roles").select("user_id, role"),
-        supabase.from("lead_activities").select("actor_id, type, created_at"),
-        supabase.from("bookings").select("sales_agent_name, profit, total_amount, booking_date, created_at"),
-      ]);
-      setLeads((l.data ?? []) as Lead[]);
-      setFollowUps((f.data ?? []) as FollowUp[]);
-      setProfiles((p.data ?? []) as Profile[]);
-      setRoles((r.data ?? []) as RoleRow[]);
-      setLeadActivities((la.data ?? []) as LeadActivity[]);
-      setBookings((bk.data ?? []) as Booking[]);
-      setLoading(false);
+      try {
+        const [l, f, p, r, la, bk] = await Promise.all([
+          fetchAllReportRows((from, to) => supabase.from("leads").select(
+            "id, lead_code, client_name, mobile, email, company_name, service_required, stage, interest, score, assigned_to, created_by, next_follow_up_at, last_activity_at, created_at",
+          ).order("id").range(from, to)),
+          fetchAllReportRows((from, to) => supabase.from("follow_ups").select(
+            "id, lead_id, owner_id, action, due_at, status, completed_at, created_at",
+          ).order("id").range(from, to)),
+          fetchAllReportRows((from, to) => supabase.from("profiles").select("id, full_name, email, department").order("id").range(from, to)),
+          fetchAllReportRows((from, to) => supabase.from("user_roles").select("user_id, role").order("id").range(from, to)),
+          fetchAllReportRows((from, to) => supabase.from("lead_activities").select("actor_id, type, created_at").order("id").range(from, to)),
+          fetchAllReportRows((from, to) => supabase.from("bookings").select("sales_agent_name, profit, total_amount, booking_date, created_at").order("id").range(from, to)),
+        ]);
+        if (!active) return;
+        setLeads(l as Lead[]);
+        setFollowUps(f as FollowUp[]);
+        setProfiles(p as Profile[]);
+        setRoles(r as RoleRow[]);
+        setLeadActivities(la as LeadActivity[]);
+        setBookings(bk as Booking[]);
+      } catch (error) {
+        if (!active) return;
+        console.error("Operational reports failed to load", error);
+        setLoadError(true);
+        toast.error("Could not load complete reports. Please retry.");
+      } finally {
+        if (active) setLoading(false);
+      }
     })();
-  }, [authLoading, isAdmin]);
-
-  if (!authLoading && !isAdmin) return <Navigate to="/dashboard" />;
+    return () => { active = false; };
+  }, [authLoading, isAdmin, reload]);
 
   const nameOf = (id: string | null) => {
     const p = profiles.find((x) => x.id === id);
@@ -496,6 +509,8 @@ function ReportsPage() {
   );
   const periodSlug = from || to ? `${from || "start"}_to_${to || "today"}` : "all-time";
 
+  if (!authLoading && !isAdmin) return <Navigate to="/dashboard" />;
+  if (loadError) return <div className="p-8 space-y-3"><h1 className="text-xl font-semibold">Unable to load complete reports</h1><p className="text-muted-foreground text-sm">Partial totals are not displayed. Please retry.</p><Button onClick={() => { setLoadError(false); setLoading(true); setReload(n => n+1); }}>Retry</Button></div>;
   if (loading || authLoading) {
     return (
       <div className="p-8 flex items-center justify-center">
