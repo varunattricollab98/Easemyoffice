@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { leadPeriodBounds } from "@/lib/lead-periods";
 import { fetchAllReportRows } from "@/lib/report-pagination";
+type DemoLeadEvent = { event_id: string; event_kind: "received" | "catered"; lead_key: string; created_at: string };
 type SheetBooking = { booking_id: string; booking_date: string; lead_id: string | null; sales_amount: number | null; profit: number | null; vo_status: string | null };
 // Reporting tables were added separately from the generated CRM types.
 const reportingDb = supabase as any;
@@ -50,13 +51,14 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       if (!uid) throw new Error("Select a salesperson");
       const now = new Date();
       const { until } = leadPeriodBounds("today", now)!;
-      const [activities, ownBookingRows, sync, undated, receivedLeads, mirrorRows] = await Promise.all([
+      const [activities, ownBookingRows, sync, undated, receivedLeads, mirrorRows, mirrorLeadEvents] = await Promise.all([
         fetchAllReportRows((start, end) => supabase.from("lead_activities").select("id, lead_id, type, title, created_at").eq("actor_id", uid).in("type", ["call", "whatsapp", "email", "followup"]).lt("created_at", until).order("id").range(start,end)),
         fetchAllReportRows<SheetBooking>((start,end) => reportingDb.from("fresh_sales_sheet_bookings").select("booking_id, booking_date, lead_id, sales_amount, profit, vo_status").eq("sales_agent_id", uid).lt("booking_date", istDate(until)).order("booking_id").range(start,end)),
         reportingDb.from("fresh_sales_sheet_sync_state").select("last_synced_at").eq("singleton",true).single(),
         reportingDb.from("fresh_sales_sheet_bookings").select("booking_id",{count:"exact",head:true}).eq("sales_agent_id",uid).is("booking_date",null),
         fetchAllReportRows((start,end) => supabase.from("leads").select("id, created_at").or(`assigned_to.eq.${uid},and(assigned_to.is.null,created_by.eq.${uid})`).lt("created_at",until).order("id").range(start,end)),
         !canSelect && uid===user?.id ? fetchAllReportRows<SheetBooking>((start,end)=>reportingDb.rpc("demo_sales_booking_mirror").order("booking_id").range(start,end)) : Promise.resolve([] as SheetBooking[]),
+        !canSelect && uid===user?.id ? fetchAllReportRows<DemoLeadEvent>((start,end)=>reportingDb.rpc("demo_sales_lead_mirror").order("event_id").range(start,end)) : Promise.resolve([] as DemoLeadEvent[]),
       ]);
       if (sync.error || undated.error || !sync.data?.last_synced_at) throw new Error("Booking sheet has not synced");
       const isMirror = mirrorRows.length > 0;
@@ -67,8 +69,8 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
         const inPeriod = (date: string) => (!from || Date.parse(date) >= Date.parse(from)) && Date.parse(date) < Date.parse(end);
         const bookings = eligibleBookings.filter(b => (!from || b.booking_date >= istDate(from)) && b.booking_date < istDate(end));
         const touches = eligibleActivities.filter(a => inPeriod(a.created_at));
-        const received = receivedLeads.filter(l => inPeriod(l.created_at)).length;
-        const handled = new Set(touches.map(a => a.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
+        const received = isMirror ? new Set(mirrorLeadEvents.filter(e=>e.event_kind==="received" && inPeriod(e.created_at)).map(e=>e.lead_key)).size : receivedLeads.filter(l => inPeriod(l.created_at)).length;
+        const handled = new Set(isMirror ? mirrorLeadEvents.filter(e=>e.event_kind==="catered" && inPeriod(e.created_at)).map(e=>e.lead_key) : touches.map(a => a.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
         const converted = new Set(bookings.map(b => b.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
         converted.forEach(id => handled.add(id));
         return { received, catered: handled.size, converted: converted.size, bookings: bookings.length,
@@ -155,7 +157,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       {agents.isError && canSelect && <p className="text-sm text-destructive">Unable to load salespeople.</p>}
       {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d || !active ? <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">{Array.from({length:6},(_,i)=><div key={i} className="h-24 rounded-xl border bg-muted/30 animate-pulse"/>)}</div> : <>
         {period==="custom" && <p className="text-xs text-muted-foreground">Overview: {custom.from} to {custom.to} (inclusive · IST)</p>}
-        {d.isMirror && <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 font-medium">Demo mode · Read-only booking mirror for testing. Booking, sales and profit figures are mirrored; leads and conversion metrics remain your own.</div>}
+        {d.isMirror && <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 font-medium">Demo mode · Read-only performance mirror for testing. Sales, profit, bookings and lead metrics are mirrored; original customer records are not exposed.</div>}
         <div className="space-y-2">
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             {kpis.map(k=><Card key={k.label} className="min-w-0 rounded-xl shadow-sm border-border/60"><CardContent className="p-3 md:p-4">
