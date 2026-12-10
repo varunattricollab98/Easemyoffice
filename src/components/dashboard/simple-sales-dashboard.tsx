@@ -42,14 +42,17 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       if (!uid) throw new Error("Select a salesperson");
       const now = new Date();
       const { until } = leadPeriodBounds("today", now)!;
-      const [activities, bookingRows, sync, undated, receivedLeads] = await Promise.all([
+      const [activities, ownBookingRows, sync, undated, receivedLeads, mirrorRows] = await Promise.all([
         fetchAllReportRows((start, end) => supabase.from("lead_activities").select("id, lead_id, type, title, created_at").eq("actor_id", uid).in("type", ["call", "whatsapp", "email", "followup"]).lt("created_at", until).order("id").range(start,end)),
         fetchAllReportRows<SheetBooking>((start,end) => reportingDb.from("fresh_sales_sheet_bookings").select("booking_id, booking_date, lead_id, sales_amount, profit, vo_status").eq("sales_agent_id", uid).lt("booking_date", istDate(until)).order("booking_id").range(start,end)),
         reportingDb.from("fresh_sales_sheet_sync_state").select("last_synced_at").eq("singleton",true).single(),
         reportingDb.from("fresh_sales_sheet_bookings").select("booking_id",{count:"exact",head:true}).eq("sales_agent_id",uid).is("booking_date",null),
         fetchAllReportRows((start,end) => supabase.from("leads").select("id, created_at").or(`assigned_to.eq.${uid},and(assigned_to.is.null,created_by.eq.${uid})`).lt("created_at",until).order("id").range(start,end)),
+        !canSelect && uid===user?.id ? fetchAllReportRows<SheetBooking>((start,end)=>reportingDb.rpc("demo_sales_booking_mirror").order("booking_id").range(start,end)) : Promise.resolve([] as SheetBooking[]),
       ]);
       if (sync.error || undated.error || !sync.data?.last_synced_at) throw new Error("Booking sheet has not synced");
+      const isMirror = mirrorRows.length > 0;
+      const bookingRows = isMirror ? mirrorRows.filter(b=>!!b.booking_date && b.booking_date<istDate(until)) : ownBookingRows;
       const eligibleBookings = bookingRows.filter(b => !/^(cancelled|canceled)$/i.test(b.vo_status?.trim() ?? ""));
       const eligibleActivities = activities.filter(a => ["call","whatsapp","email"].includes(a.type) || (a.type === "followup" && a.title === "Follow-up completed"));
       const summarize = (from?: string, end = until) => {
@@ -78,7 +81,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       });
       const previousDays = new Date(Date.UTC(y,m,0)).getUTCDate();
       const previousMtd = summarize(boundary(m-1), boundary(m-1, Math.min(day,previousDays)+1));
-      return { periods, months, previousMtd, undated: undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
+      return { periods, months, previousMtd, isMirror, undated: isMirror ? mirrorRows.filter(b=>!b.booking_date).length : undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
     },
   });
   if (!allowed) return null;
@@ -127,6 +130,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       </div>
       {agents.isError && canSelect && <p className="text-sm text-destructive">Unable to load salespeople.</p>}
       {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d || !active ? <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">{Array.from({length:6},(_,i)=><div key={i} className="h-24 rounded-xl border bg-muted/30 animate-pulse"/>)}</div> : <>
+        {d.isMirror && <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 font-medium">Demo mode · Read-only booking mirror for testing. Booking, sales and profit figures are mirrored; leads and conversion metrics remain your own.</div>}
         <div className="space-y-2">
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             {kpis.map(k=><Card key={k.label} className="min-w-0 rounded-xl shadow-sm border-border/60"><CardContent className="p-3 md:p-4">
