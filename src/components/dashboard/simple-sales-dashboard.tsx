@@ -52,8 +52,8 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
         seen.add(key);
         return true;
       });
-      const handled = new Set(activities.filter(a => ["call","whatsapp","email"].includes(a.type) || (a.type === "followup" && a.title === "Follow-up completed")).map(a => a.lead_id).filter(Boolean));
-      const converted = new Set(bookings.map(b => b.lead_id).filter(Boolean));
+      const handled = new Set(activities.filter(a => ["call","whatsapp","email"].includes(a.type) || (a.type === "followup" && a.title === "Follow-up completed")).map(a => a.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
+      const converted = new Set(bookings.map(b => b.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
       converted.forEach(id => handled.add(id));
       const sales = bookings.reduce((sum,b) => sum + bookingRevenue(b),0);
       const profit = bookings.reduce((sum,b) => sum + Number(b.profit ?? 0),0);
