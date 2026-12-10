@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
+import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus, CalendarDays } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -20,7 +21,14 @@ const istDate = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60_000
 export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolean }) {
   const { user, profile, isAdmin, roles } = useAuth();
   const [selected, setSelected] = useState("");
-  const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"]>("this_month");
+  const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"] | "custom">("this_month");
+  const [custom, setCustom] = useState({from:"",to:""});
+  const [draftFrom,setDraftFrom] = useState(()=>istDate(leadPeriodBounds("this_month")!.from));
+  const [draftTo,setDraftTo] = useState(()=>istDate(new Date().toISOString()));
+  const [calendarOpen,setCalendarOpen] = useState(false);
+  const [monthCount,setMonthCount] = useState(6);
+  const today = istDate(new Date().toISOString());
+  const validRange = !!draftFrom && !!draftTo && draftFrom <= draftTo && draftTo <= today;
   const canSelect = adminView && isAdmin;
   const agents = useQuery({
     queryKey: ["simple-sales-agents", user?.id],
@@ -35,7 +43,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
   const uid = canSelect ? selected : user?.id;
   const allowed = canSelect || (!isAdmin && roles.includes("sales"));
   const stats = useQuery({
-    queryKey: ["simple-sales-performance", user?.id, uid, "all-periods"],
+    queryKey: ["simple-sales-performance", user?.id, uid, "date-comparison-v2", custom.from, custom.to],
     enabled: allowed && !!uid && !!user,
     refetchInterval: 30_000,
     queryFn: async () => {
@@ -71,17 +79,21 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
           unlinked: bookings.filter(b => !b.lead_id).length };
       };
       const periods = PERIODS.map(p => ({...p, ...summarize(leadPeriodBounds(p.id, now)?.from)}));
+      const customResult = custom.from && custom.to ? {
+        id:"custom" as const, label:"Custom range",
+        ...summarize(new Date(custom.from+"T00:00:00+05:30").toISOString(), new Date(Date.parse(custom.to+"T00:00:00+05:30")+86_400_000).toISOString()),
+      } : undefined;
       const local = new Date(now.getTime() + 330 * 60_000);
       const y = local.getUTCFullYear(), m = local.getUTCMonth(), day = local.getUTCDate();
       const boundary = (month: number, date = 1) => new Date(Date.UTC(y,month,date) - 330 * 60_000).toISOString();
-      const months = Array.from({length:6}, (_,i) => {
-        const month = m - 5 + i;
+      const months = Array.from({length:24}, (_,i) => {
+        const month = m - 23 + i;
         const date = new Date(Date.UTC(y,month,1));
-        return { id: date.toISOString().slice(0,7), label: new Intl.DateTimeFormat("en-IN",{month:"short",year:"2-digit",timeZone:"UTC"}).format(date), current: i===5, ...summarize(boundary(month), i===5 ? until : boundary(month+1)) };
+        return { id: date.toISOString().slice(0,7), label: new Intl.DateTimeFormat("en-IN",{month:"short",year:"2-digit",timeZone:"UTC"}).format(date), current: i===23, ...summarize(boundary(month), i===23 ? until : boundary(month+1)) };
       });
       const previousDays = new Date(Date.UTC(y,m,0)).getUTCDate();
       const previousMtd = summarize(boundary(m-1), boundary(m-1, Math.min(day,previousDays)+1));
-      return { periods, months, previousMtd, isMirror, undated: isMirror ? mirrorRows.filter(b=>!b.booking_date).length : undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
+      return { periods, months, customResult, previousMtd, isMirror, undated: isMirror ? mirrorRows.filter(b=>!b.booking_date).length : undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
     },
   });
   if (!allowed) return null;
@@ -95,10 +107,12 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     const pct = (value-prior)/prior*100;
     return { text: (pct>0?"+":"")+pct.toFixed(1)+"%", color: pct>0?"text-emerald-600":pct<0?"text-rose-600":"text-muted-foreground" };
   };
-  const active = d?.periods.find(p => p.id === period);
-  const maxSales = Math.max(1,...(d?.months.map(m=>m.missingSales?0:Math.abs(m.sales))??[]));
-  const hasSales = d?.months.some(m=>!m.missingSales && m.sales!==0);
-  const hasNegativeSales = d?.months.some(m=>!m.missingSales && m.sales<0);
+  const active = period==="custom" ? d?.customResult : d?.periods.find(p => p.id === period);
+  const trendMonths = d?.months.slice(-6) ?? [];
+  const comparisonMonths = d?.months.slice(-monthCount) ?? [];
+  const maxSales = Math.max(1,...(trendMonths.map(m=>m.missingSales?0:Math.abs(m.sales))));
+  const hasSales = trendMonths.some(m=>!m.missingSales && m.sales!==0);
+  const hasNegativeSales = trendMonths.some(m=>!m.missingSales && m.sales<0);
   const rate = (catered:number, converted:number) => catered ? (100*converted/catered).toFixed(1)+"%" : "—";
   const kpis = active ? [
     {label:"Leads received", value:String(active.received), icon:Users, tone:"bg-blue-500/10 text-blue-600"},
@@ -123,13 +137,24 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
         <div className="flex flex-wrap items-center gap-2">
           {canSelect && <Select value={selected} onValueChange={setSelected}><SelectTrigger className="w-52"><SelectValue placeholder="Select salesperson" /></SelectTrigger><SelectContent>{agents.data?.map(p => <SelectItem key={p.id} value={p.id}>{p.full_name || p.id}</SelectItem>)}</SelectContent></Select>}
           <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-1" role="group" aria-label="Performance period">
-            {PERIODS.map(p=><Button key={p.id} variant="ghost" size="sm" aria-pressed={period===p.id} onClick={()=>setPeriod(p.id)} className={`h-7 px-2.5 text-xs rounded-md ${period===p.id?"bg-background shadow-sm text-foreground font-semibold":"text-muted-foreground"}`}>{p.id==="all"?"Total":p.label}</Button>)}
+            {PERIODS.filter(p=>p.id!=="all").map(p=><Button key={p.id} variant="ghost" size="sm" aria-pressed={period===p.id} onClick={()=>setPeriod(p.id)} className={`h-7 px-2.5 text-xs rounded-md ${period===p.id?"bg-background shadow-sm text-foreground font-semibold":"text-muted-foreground"}`}>{p.label}</Button>)}
+            <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+              <PopoverTrigger asChild><Button variant="ghost" size="sm" aria-pressed={period==="custom"} className={`h-7 px-2.5 gap-1.5 text-xs rounded-md ${period==="custom"?"bg-background shadow-sm text-foreground font-semibold":"text-muted-foreground"}`}><CalendarDays className="h-3.5 w-3.5"/>Custom dates</Button></PopoverTrigger>
+              <PopoverContent align="end" className="w-72 space-y-3">
+                <div className="text-sm font-semibold">Select performance dates</div>
+                <label className="block text-xs text-muted-foreground">From<input type="date" value={draftFrom} max={draftTo||today} onChange={e=>setDraftFrom(e.target.value)} className="mt-1 w-full rounded-md border bg-background px-2 py-2 text-sm text-foreground"/></label>
+                <label className="block text-xs text-muted-foreground">To<input type="date" value={draftTo} min={draftFrom} max={today} onChange={e=>setDraftTo(e.target.value)} className="mt-1 w-full rounded-md border bg-background px-2 py-2 text-sm text-foreground"/></label>
+                {!validRange && <p className="text-xs text-destructive">Choose a valid range ending no later than today.</p>}
+                <Button size="sm" className="w-full" disabled={!validRange} onClick={()=>{setCustom({from:draftFrom,to:draftTo});setPeriod("custom");setCalendarOpen(false);}}>Apply date range</Button>
+              </PopoverContent>
+            </Popover>
           </div>
           <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh performance" disabled={!uid || stats.isFetching} onClick={() => stats.refetch()}><RefreshCw className={"h-4 w-4 "+(stats.isFetching?"animate-spin":"")} /></Button>
         </div>
       </div>
       {agents.isError && canSelect && <p className="text-sm text-destructive">Unable to load salespeople.</p>}
       {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d || !active ? <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">{Array.from({length:6},(_,i)=><div key={i} className="h-24 rounded-xl border bg-muted/30 animate-pulse"/>)}</div> : <>
+        {period==="custom" && <p className="text-xs text-muted-foreground">Overview: {custom.from} to {custom.to} (inclusive · IST)</p>}
         {d.isMirror && <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 font-medium">Demo mode · Read-only booking mirror for testing. Booking, sales and profit figures are mirrored; leads and conversion metrics remain your own.</div>}
         <div className="space-y-2">
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -149,9 +174,9 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,1.15fr)_minmax(0,3fr)] gap-3">
             <Card className="rounded-xl shadow-sm border-border/60"><CardContent className="p-3">
               <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Sales trend</span><span className="text-[11px] text-muted-foreground">6 months</span></div>
-              {!hasSales && !d.months.some(m=>m.missingSales) ? <div className="h-[90px] flex items-center justify-center text-xs text-muted-foreground">No sales recorded yet</div> :
+              {!hasSales && !trendMonths.some(m=>m.missingSales) ? <div className="h-[90px] flex items-center justify-center text-xs text-muted-foreground">No sales recorded yet</div> :
                 <div className="flex gap-2 h-[90px] mt-1" role="img" aria-label="Monthly sales trend; exact amounts in the six-month comparison below">
-                  {d.months.map(m=><div key={m.id} className="flex-1 flex flex-col min-w-0" title={m.label+": "+(m.missingSales?"Incomplete":money(m.sales))}>
+                  {trendMonths.map(m=><div key={m.id} className="flex-1 flex flex-col min-w-0" title={m.label+": "+(m.missingSales?"Incomplete":money(m.sales))}>
                     <div className="relative flex-1 w-full">
                       <div className={`absolute w-full border-t border-border/60 ${hasNegativeSales?"top-1/2":"bottom-0"}`}/>
                       {!m.missingSales && <div className={`absolute left-1/4 w-1/2 rounded-sm ${m.sales<0?"bg-rose-400":m.current?"bg-primary":"bg-primary/40"}`} style={{height:Math.abs(m.sales)/maxSales*(hasNegativeSales?33:66)+"px",...(m.sales<0?{top:"50%"}:hasNegativeSales?{bottom:"50%"}:{bottom:0})}}/>}
@@ -172,11 +197,11 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
           </div>
         </div>
         <Card className="rounded-xl shadow-sm overflow-hidden border-border/60">
-          <div className="px-4 py-2.5 flex flex-wrap justify-between items-center gap-1"><h2 className="text-sm font-semibold">6-month comparison</h2><span className="text-[11px] text-muted-foreground">Current month to date · Earlier months in full</span></div>
-          <div className="overflow-x-auto">
+          <div className="px-4 py-2.5 flex flex-wrap justify-between items-center gap-1"><h2 className="text-sm font-semibold">{monthCount}-month comparison</h2><div className="flex items-center gap-2 flex-wrap"><span className="text-[11px] text-muted-foreground">Rolling period · Current month to date</span><Select value={String(monthCount)} onValueChange={v=>setMonthCount(Number(v))}><SelectTrigger className="h-7 w-28 text-xs" aria-label="Number of comparison months"><SelectValue/></SelectTrigger><SelectContent>{Array.from({length:19},(_,i)=>i+6).map(n=><SelectItem key={n} value={String(n)}>{n} months</SelectItem>)}</SelectContent></Select></div></div>
+          <div className="overflow-auto max-h-[255px]">
             <table className="w-full min-w-[740px] text-xs tabular-nums">
-              <thead className="bg-muted/40 text-muted-foreground"><tr>{["Month","Leads received","Catered","Converted","Bookings","Conversion","Sales","Profit"].map((k,i)=><th scope="col" key={k} className={`px-3 py-2 font-medium whitespace-nowrap ${i===0?"text-left":"text-right"}`}>{k}</th>)}</tr></thead>
-              <tbody>{d.months.map(m=><tr key={m.id} className={m.current?"bg-primary/5 font-semibold":"hover:bg-muted/20"}>
+              <thead className="sticky top-0 z-10 bg-card text-muted-foreground"><tr>{["Month","Leads received","Catered","Converted","Bookings","Conversion","Sales","Profit"].map((k,i)=><th scope="col" key={k} className={`px-3 py-2 font-medium whitespace-nowrap ${i===0?"text-left":"text-right"}`}>{k}</th>)}</tr></thead>
+              <tbody>{comparisonMonths.map(m=><tr key={m.id} className={m.current?"bg-primary/5 font-semibold":"hover:bg-muted/20"}>
                 <th scope="row" className={`text-left px-3 py-1.5 whitespace-nowrap font-medium ${m.current?"text-primary":""}`}>{m.label}{m.current?" · MTD":""}</th>
                 {[String(m.received),String(m.catered),String(m.converted),String(m.bookings),rate(m.catered,m.converted),m.missingSales?"Incomplete":money(m.sales),m.missingProfit?"Incomplete":money(m.profit)].map((v,i)=><td key={i} className={`text-right px-3 py-1.5 whitespace-nowrap ${v==="Incomplete"?"text-amber-600":i===6?"text-emerald-600":""}`}>{v}</td>)}
               </tr>)}</tbody>
@@ -185,7 +210,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
         </Card>
         {total && (total.missingSales > 0 || total.missingProfit > 0 || d.undated > 0) && <p className="text-xs text-amber-600">Sheet review: {total.missingSales} missing sales amounts, {total.missingProfit} missing profit amounts; {d.undated} undated booking(s) excluded.</p>}
         {Date.now() - new Date(d.lastSynced).getTime() > 60*60_000 && <p className="text-xs text-amber-600">Booking sheet data may be stale.</p>}
-        <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-muted-foreground"><span>India time · Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Periods overlap; Total counts each unique lead once across available CRM activity and dated sheet history, not the sum of the periods. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
+        <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-muted-foreground"><span>India time · Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Custom dates are inclusive and use India time. Monthly comparison rolls forward automatically; historical figures reflect available CRM and sheet records. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
       </>}
     </section>
   );
