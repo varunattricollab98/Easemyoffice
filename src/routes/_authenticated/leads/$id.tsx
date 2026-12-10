@@ -31,7 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ArrowLeft, Phone, Mail, MessageCircle, Calendar, Plus, Check, Trash2, Send, Loader2, XCircle, Maximize2, Minimize2, AlarmClock, FileText, BriefcaseBusiness } from "lucide-react";
+import { ChevronLeft, ChevronRight, ArrowLeft, Phone, Mail, MessageCircle, Calendar, Plus, Check, Trash2, Send, Loader2, XCircle, Maximize2, Minimize2, AlarmClock, FileText, BriefcaseBusiness } from "lucide-react";
 import { RichTextEditor, htmlToText } from "@/components/ui/rich-text-editor";
 import { cn, getErrorMessage } from "@/lib/utils";
 import { INTERESTS, INTENT_FLAGS, SERVICES, SOURCES, STAGES, calcScore, deriveInterest, labelFor } from "@/lib/crm";
@@ -40,6 +40,7 @@ import { handleStageChange, stopAllFollowUps, triggerStageReminder } from "@/lib
 import { logAudit } from "@/lib/audit";
 import { FollowupConfigDialog } from "@/components/followup-config-dialog";
 import { SendQuotationDialog } from "@/components/send-quotation-dialog";
+import { applyLeadFilters, leadCursorFilter, parseLeadNavigationSearch } from "@/lib/lead-navigation";
 import { LeadQualityCard } from "@/components/lead-quality";
 import { EmailStatusRow } from "@/components/email-status-row";
 import type { EmailConfig } from "@/components/followup-config-dialog";
@@ -52,6 +53,7 @@ import { useEmailRecipients } from "@/components/email-recipients";
 
 export const Route = createFileRoute("/_authenticated/leads/$id")({
   head: () => ({ meta: [{ title: "Lead — EaseMyOffice CRM" }] }),
+  validateSearch: parseLeadNavigationSearch,
   component: LeadDetailPage,
 });
 
@@ -81,6 +83,11 @@ const POST_PAYMENT_STAGES = new Set([
 
 function LeadDetailPage() {
   const { id } = Route.useParams();
+  return <LeadDetailContent key={id} id={id} />;
+}
+
+function LeadDetailContent({ id }: { id: string }) {
+  const search = Route.useSearch();
   const { user, isAdmin } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -89,6 +96,7 @@ function LeadDetailPage() {
   // etc.). Falls back to /leads if there is no history to go back to (e.g. the
   // lead was opened directly via a shared URL).
   const goBack = () => {
+    if (search.page || search.size || search.q || search.stage || search.owner || search.interest || search.service || search.dateRange || search.sort) { navigate({ to: "/leads", search }); return; }
     if (window.history.length > 1) router.history.back();
     else navigate({ to: "/leads" });
   };
@@ -119,6 +127,39 @@ function LeadDetailPage() {
       return data;
     },
   });
+
+  const navigation = useQuery({
+    queryKey: ["lead-navigation", user?.id, id, lead?.created_at, search],
+    enabled: !!user && !!lead?.created_at,
+    staleTime: 0,
+    queryFn: async () => {
+      if (!lead?.created_at) throw new Error("Lead timestamp unavailable");
+      const ascending = search.sort === "oldest";
+      const filtered = () => applyLeadFilters(supabase.from("leads").select("id"), search);
+      const count = () => applyLeadFilters(supabase.from("leads").select("id", { count: "exact", head: true }), search);
+      const prevCursor = leadCursorFilter(lead.created_at, id, !ascending);
+      const nextCursor = leadCursorFilter(lead.created_at, id, ascending);
+      const [previous, next, before, total, current] = await Promise.all([
+        filtered().or(prevCursor).order("created_at", { ascending: !ascending }).order("id", { ascending: !ascending }).limit(1),
+        filtered().or(nextCursor).order("created_at", { ascending }).order("id", { ascending }).limit(1),
+        count().or(prevCursor),
+        count(),
+        filtered().eq("id", id).limit(1),
+      ]);
+      for (const result of [previous, next, before, total, current]) if (result.error) throw result.error;
+      const position = (before.count ?? 0) + 1;
+      const matches = !!current.data?.length;
+      return { previous: previous.data?.[0]?.id as string | undefined, next: next.data?.[0]?.id as string | undefined, position, matches, total: total.count ?? 0 };
+    },
+  });
+  const moveLead = (direction: "previous" | "next") => {
+    if (navigation.isFetching || updateLead.isPending || deleteLead.isPending || emailOpen || reminderOpen || quotationDialogOpen || convertOpen || reasonStage || followupConfigOpen || logInteraction) return;
+    const target = navigation.data?.[direction];
+    if (!target) return;
+    const position = navigation.data!.position + (direction === "next" ? (navigation.data!.matches ? 1 : 0) : -1);
+    const page = Math.max(1, Math.ceil(position / (search.size ?? 50)));
+    navigate({ to: "/leads/$id", params: { id: target }, search: { ...search, page: page > 1 ? page : undefined }, replace: true, resetScroll: true });
+  };
 
   const { data: activities } = useQuery({
     queryKey: ["activities", id],
@@ -323,7 +364,9 @@ function LeadDetailPage() {
     );
   };
 
-  if (isLoading || !lead) return <div className="p-8 text-muted-foreground">Loading…</div>;
+  if (isLoading) return <div className="p-8 text-muted-foreground">Loading…</div>;
+  if (!lead) return <div className="p-8 space-y-3"><p className="text-muted-foreground">Lead unavailable or you no longer have access.</p><Button variant="outline" onClick={goBack}>Back to leads</Button></div>;
+  const navigationBlocked = navigation.isFetching || updateLead.isPending || deleteLead.isPending || emailOpen || reminderOpen || quotationDialogOpen || convertOpen || !!reasonStage || followupConfigOpen || !!logInteraction;
 
   const interestMeta = INTERESTS.find((i) => i.id === lead.interest);
   const stageMeta = STAGES.find((s) => s.id === lead.stage);
@@ -338,8 +381,18 @@ function LeadDetailPage() {
 
   return (
     <div className="p-4 md:p-8 space-y-5 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <Button variant="ghost" size="sm" onClick={goBack}><ArrowLeft className="h-4 w-4 mr-1" /> Back</Button>
+        <nav aria-label="Lead navigation" className="flex items-center gap-2 rounded-full border bg-card p-1 shadow-sm ml-auto">
+          <Button type="button" variant="ghost" size="icon" className="h-10 w-10 rounded-full" aria-label="Previous lead" title="Previous lead" disabled={navigationBlocked || !navigation.data?.previous} onClick={() => moveLead("previous")}><ChevronLeft className="h-5 w-5" /></Button>
+          <div className="min-w-[88px] text-center" aria-live="polite">
+            <div className="text-sm font-semibold tabular-nums">{navigation.isError ? "Unavailable" : navigation.isPending ? "…" : navigation.data?.matches ? `${navigation.data.position} / ${navigation.data.total}` : "Outside filter"}</div>
+            <div className="text-[10px] text-muted-foreground">Lead navigation</div>
+          </div>
+          <Button type="button" size="icon" className="h-10 w-10 rounded-full" aria-label="Next lead" title="Next lead" disabled={navigationBlocked || !navigation.data?.next} onClick={() => moveLead("next")}><ChevronRight className="h-5 w-5" /></Button>
+        </nav>
+      </div>
+      <div className="flex justify-end">
         {/* Wraps because this row now holds up to 7 actions — without it the
             last ones overflow the viewport on a phone. */}
         <div className="flex flex-wrap items-center justify-end gap-2">
