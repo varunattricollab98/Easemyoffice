@@ -175,18 +175,18 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
           <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1"><h2 className="text-sm font-semibold">This month’s performance</h2><span className="text-xs text-muted-foreground">Compared with the same dates last month</span></div>
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,1.15fr)_minmax(0,3fr)] gap-3">
             <Card className="rounded-xl shadow-sm border-border/60"><CardContent className="p-3">
-              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Sales trend</span><span className="text-[11px] text-muted-foreground">6 months</span></div>
+              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Monthly sales</span><span className="text-[11px] text-muted-foreground">Last 6 months</span></div>
               {!hasSales && !trendMonths.some(m=>m.missingSales) ? <div className="h-[90px] flex items-center justify-center text-xs text-muted-foreground">No sales recorded yet</div> :
-                <div className="flex gap-2 h-[90px] mt-1" role="img" aria-label="Monthly sales trend; exact amounts in the six-month comparison below">
-                  {trendMonths.map(m=><div key={m.id} className="flex-1 flex flex-col min-w-0" title={m.label+": "+(m.missingSales?"Incomplete":money(m.sales))}>
-                    <div className="relative flex-1 w-full">
-                      <div className={`absolute w-full border-t border-border/60 ${hasNegativeSales?"top-1/2":"bottom-0"}`}/>
-                      {!m.missingSales && <div className={`absolute left-1/4 w-1/2 rounded-sm ${m.sales<0?"bg-rose-400":m.current?"bg-primary":"bg-primary/40"}`} style={{height:Math.abs(m.sales)/maxSales*(hasNegativeSales?33:66)+"px",...(m.sales<0?{top:"50%"}:hasNegativeSales?{bottom:"50%"}:{bottom:0})}}/>}
-                      {m.missingSales && <span className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">—</span>}
+                <div className="mt-2 space-y-1" aria-label="Monthly sales comparison">
+                  {trendMonths.map(m=><div key={m.id} className="grid grid-cols-[3.4rem_minmax(0,1fr)_5.6rem] items-center gap-2 text-[10px] tabular-nums">
+                    <span className={m.current?"font-semibold text-primary":"text-muted-foreground"}>{m.label.split(" ")[0]}{m.current?" MTD":""}</span>
+                    <div className="h-2 rounded-full bg-muted/60 overflow-hidden" aria-hidden="true">
+                      {!m.missingSales && <div className={`h-full rounded-full ${m.sales<0?"bg-rose-500":m.current?"bg-primary":"bg-primary/40"}`} style={{width:`${Math.abs(m.sales)/maxSales*100}%`}}/>}
                     </div>
-                    <span className={`text-[10px] mt-1 text-center ${m.current?"font-semibold text-primary":"text-muted-foreground"}`}>{m.label.split(" ")[0]}</span>
+                    <span className={`text-right whitespace-nowrap ${m.missingSales?"text-amber-600":m.current?"font-semibold text-primary":"font-medium"}`} title={m.missingSales?"Sales amount missing in sheet":money(m.sales)}>{m.missingSales?"Incomplete":money(m.sales)}</span>
                   </div>)}
                 </div>}
+              <div className="mt-1.5 text-[10px] text-muted-foreground">MTD = month to date{hasNegativeSales?" · Red = negative sales":""}</div>
             </CardContent></Card>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {comparisons.map(k=>{const Icon=k.text.startsWith("+")?ArrowUpRight:k.text.startsWith("-")?ArrowDownRight:Minus;return <Card key={k.label} className="rounded-xl shadow-sm border-border/60"><CardContent className="p-3 flex flex-col gap-1">
