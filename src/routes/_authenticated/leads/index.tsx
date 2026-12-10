@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { leadPeriodBounds } from "@/lib/lead-periods";
+import { applyLeadFilters, parseLeadNavigationSearch, type LeadNavigationSearch } from "@/lib/lead-navigation";
 import { getErrorMessage } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,17 +23,7 @@ import { formatDistanceToNow, format } from "date-fns";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
-type LeadSearch = {
-  stage?: string;
-  interest?: string;
-  service?: string;
-  owner?: string;
-  q?: string;
-  page?: number;
-  size?: number;
-  dateRange?: string;
-  sort?: string;
-};
+type LeadSearch = LeadNavigationSearch;
 
 // A user that a lead can be assigned to (from the `profiles` table).
 type AssignableUser = { id: string; full_name: string | null; email: string | null };
@@ -80,17 +70,7 @@ const PAGE_SIZES = [25, 50, 100, 200];
 
 export const Route = createFileRoute("/_authenticated/leads/")({
   head: () => ({ meta: [{ title: "Leads — EaseMyOffice CRM" }] }),
-  validateSearch: (s: Record<string, unknown>): LeadSearch => ({
-    stage: typeof s.stage === "string" ? s.stage : undefined,
-    interest: typeof s.interest === "string" ? s.interest : undefined,
-    service: typeof s.service === "string" ? s.service : undefined,
-    owner: typeof s.owner === "string" ? s.owner : undefined,
-    q: typeof s.q === "string" ? s.q : undefined,
-    page: (() => { const n = Number(s.page); return Number.isFinite(n) && n > 1 ? Math.floor(n) : undefined; })(),
-    size: (() => { const n = Number(s.size); return PAGE_SIZES.includes(n) ? n : undefined; })(),
-    dateRange: typeof s.dateRange === "string" ? s.dateRange : undefined,
-    sort: typeof s.sort === "string" ? s.sort : undefined,
-  }),
+  validateSearch: parseLeadNavigationSearch,
   component: LeadsListPage,
 });
 
@@ -131,10 +111,10 @@ function LeadsListPage() {
   // on that lead's group.
   const [focusGroupKey, setFocusGroupKey] = useState<string | null>(null);
   const focusGroupRef = useRef<HTMLDivElement | null>(null);
-  const [customDate, setCustomDate] = useState("");
+  const [customDate, setCustomDate] = useState(search.customDate ?? "");
   // Custom date-range mode: inclusive from/to as YYYY-MM-DD strings (component state, mirrors customDate).
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
+  const [customFrom, setCustomFrom] = useState(search.customFrom ?? "");
+  const [customTo, setCustomTo] = useState(search.customTo ?? "");
   // Track user-overridden "originals" per duplicate group
   const [originalOverrides, setOriginalOverrides] = useState<Record<string, string>>({});
   const [overrideVersion, setOverrideVersion] = useState(0);
@@ -169,61 +149,8 @@ function LeadsListPage() {
     if (page !== 1) navigate({ to: "/leads", search: { ...search, page: undefined } });
   };
 
-  const applyFilters = (query: any) => {
-    if (stage !== "all") query = query.eq("stage", stage as never);
-    if (interest !== "all") query = query.eq("interest", interest as never);
-    if (service !== "all") query = query.eq("service_required", service as never);
-    if (owner) query = query.eq("assigned_to", owner);
-    if (q.trim()) {
-      // Quote PostgREST values so email addresses and punctuation cannot break the OR filter.
-      const pattern = (value: string) => '"' + '%' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '%' + '"';
-      const raw = q.trim();
-      const term = pattern(raw);
-      const fields = ["client_name", "mobile", "alt_mobile", "company_name", "lead_code", "email"];
-      const filters = fields.map((field) => `${field}.ilike.${term}`);
-      // Also match phone numbers entered with a country code or separators.
-      if (/^[+\d\s().-]+$/.test(raw)) {
-        const digits = raw.replace(/\D/g, "");
-        if (digits.length >= 4) {
-          const local = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
-          const phonePattern = pattern(local.split("").join("%"));
-          filters.push(`mobile.ilike.${phonePattern}`, `alt_mobile.ilike.${phonePattern}`);
-        }
-      }
-      query = query.or(filters.join(","));
-    }
-    // Date range filter
-    if (dateRange !== "all") {
-      const now = new Date();
-      let from: Date | null = null;
-      let to: Date | null = null;
-      const calendar = leadPeriodBounds(dateRange, now);
-      if (calendar) {
-        return query.gte("created_at", calendar.from).lt("created_at", calendar.until);
-      } else if (dateRange === "last_month") {
-        from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        to = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
-      } else if (dateRange === "last_7d") {
-        from = new Date(Date.now() - 7 * 86400000);
-      } else if (dateRange === "last_30d") {
-        from = new Date(Date.now() - 30 * 86400000);
-      } else if (dateRange === "custom" && customDate) {
-        from = new Date(`${customDate}T00:00:00`);
-        to = new Date(`${customDate}T23:59:59.999`);
-      } else if (dateRange === "custom_range") {
-        // Inclusive range from customFrom (start of day) to customTo (end of day).
-        // Swap if the user picked the dates reversed so from <= to always holds.
-        let lo = customFrom;
-        let hi = customTo;
-        if (lo && hi && lo > hi) [lo, hi] = [hi, lo];
-        if (lo) from = new Date(`${lo}T00:00:00.000`);
-        if (hi) to = new Date(`${hi}T23:59:59.999`);
-      }
-      if (from) query = query.gte("created_at", from.toISOString());
-      if (to) query = query.lte("created_at", to.toISOString());
-    }
-    return query;
-  };
+  const navigationSearch: LeadSearch = { ...search, q: q || undefined, customDate: customDate || undefined, customFrom: customFrom || undefined, customTo: customTo || undefined };
+  const applyFilters = (query: any) => applyLeadFilters(query, navigationSearch);
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["leads", q, stage, interest, service, owner, dateRange, customDate, customFrom, customTo, sortDir, page, size],
@@ -234,6 +161,7 @@ function LeadsListPage() {
       let query = supabase.from("leads")
         .select("id, lead_code, client_name, company_name, mobile, email, stage, interest, service_required, source, score, assigned_to, next_follow_up_at, last_activity_at, created_at", { count: "exact" })
         .order("created_at", { ascending: sortDir === "oldest" })
+         .order("id", { ascending: sortDir === "oldest" })
         .range(from, to);
       query = applyFilters(query);
       const { data, error, count } = await query;
@@ -818,7 +746,7 @@ function LeadsListPage() {
                     ))}
                   </div>
                   {rows.map((l) => (
-                    <LeadRow key={l.id} l={l} selected={selected.has(l.id)} onToggle={toggleOne} nameOf={nameById} isDupe={dupeIds.has(l.id)} onDupeClick={openDuplicatesFor} template={colTemplate} />
+                    <LeadRow navigationSearch={navigationSearch} key={l.id} l={l} selected={selected.has(l.id)} onToggle={toggleOne} nameOf={nameById} isDupe={dupeIds.has(l.id)} onDupeClick={openDuplicatesFor} template={colTemplate} />
                   ))}
                 </div>
               </div>
@@ -826,7 +754,7 @@ function LeadsListPage() {
               {/* Mobile: stacked cards (no horizontal scroll / no tiny columns). */}
               <div className="md:hidden divide-y">
                 {rows.map((l) => (
-                  <LeadCard key={l.id} l={l} selected={selected.has(l.id)} onToggle={toggleOne} nameOf={nameById} isDupe={dupeIds.has(l.id)} onDupeClick={openDuplicatesFor} />
+                  <LeadCard navigationSearch={navigationSearch} key={l.id} l={l} selected={selected.has(l.id)} onToggle={toggleOne} nameOf={nameById} isDupe={dupeIds.has(l.id)} onDupeClick={openDuplicatesFor} />
                 ))}
               </div>
             </div>
@@ -880,7 +808,7 @@ function LeadsListPage() {
   );
 }
 
-function LeadRow({ l, selected, onToggle, nameOf, isDupe, onDupeClick, template }: { l: LeadListRow; selected: boolean; onToggle: (id: string) => void; nameOf: Map<string, string>; isDupe?: boolean; onDupeClick?: (id: string) => void; template: string }) {
+function LeadRow({ navigationSearch, l, selected, onToggle, nameOf, isDupe, onDupeClick, template }: { navigationSearch: LeadSearch; l: LeadListRow; selected: boolean; onToggle: (id: string) => void; nameOf: Map<string, string>; isDupe?: boolean; onDupeClick?: (id: string) => void; template: string }) {
   const interestMeta = INTERESTS.find((i) => i.id === l.interest);
   const stageMeta = STAGES.find((s) => s.id === l.stage);
   const overdue = l.next_follow_up_at && new Date(l.next_follow_up_at) < new Date();
@@ -891,7 +819,7 @@ function LeadRow({ l, selected, onToggle, nameOf, isDupe, onDupeClick, template 
         <Checkbox checked={selected} onCheckedChange={() => onToggle(l.id)} aria-label="Select lead" />
       </div>
       {/* Name */}
-      <Link to="/leads/$id" params={{ id: l.id }} className="min-w-0 px-3 py-3">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="min-w-0 px-3 py-3">
         <div className="flex items-center gap-2 min-w-0">
           <div className="font-medium truncate">{l.client_name}</div>
           {interestMeta && (
@@ -916,16 +844,16 @@ function LeadRow({ l, selected, onToggle, nameOf, isDupe, onDupeClick, template 
         </div>
       </Link>
       {/* Contact */}
-      <Link to="/leads/$id" params={{ id: l.id }} className="min-w-0 px-3 py-3 text-sm">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="min-w-0 px-3 py-3 text-sm">
         <div className="flex items-center gap-1 text-muted-foreground"><Phone className="h-3 w-3 shrink-0" /><span className="truncate">{l.mobile}</span></div>
         {l.email && <div className="flex items-center gap-1 text-xs text-muted-foreground"><Mail className="h-3 w-3 shrink-0" /><span className="truncate">{l.email}</span></div>}
       </Link>
       {/* Service */}
-      <Link to="/leads/$id" params={{ id: l.id }} className="min-w-0 px-3 py-3 text-xs text-muted-foreground truncate">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="min-w-0 px-3 py-3 text-xs text-muted-foreground truncate">
         {labelFor(SERVICES, l.service_required)}
       </Link>
       {/* Stage */}
-      <Link to="/leads/$id" params={{ id: l.id }} className="min-w-0 px-3 py-3">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="min-w-0 px-3 py-3">
         {stageMeta && (
           <span className="inline-flex items-center gap-1.5 text-xs min-w-0">
             <span className={`h-2 w-2 rounded-full shrink-0 ${stageMeta.color}`} />
@@ -934,11 +862,11 @@ function LeadRow({ l, selected, onToggle, nameOf, isDupe, onDupeClick, template 
         )}
       </Link>
       {/* Owner */}
-      <Link to="/leads/$id" params={{ id: l.id }} className="min-w-0 px-3 py-3 text-xs text-muted-foreground truncate">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="min-w-0 px-3 py-3 text-xs text-muted-foreground truncate">
         {assigneeName || <span className="text-muted-foreground/50">—</span>}
       </Link>
       {/* Follow-up */}
-      <Link to="/leads/$id" params={{ id: l.id }} className="min-w-0 px-3 py-3 text-[11px]">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="min-w-0 px-3 py-3 text-[11px]">
         {l.next_follow_up_at ? (
           <span className={overdue ? "text-destructive font-medium" : "text-muted-foreground/70"}>
             {overdue ? "Overdue " : ""}{formatDistanceToNow(new Date(l.next_follow_up_at), { addSuffix: true })}
@@ -954,7 +882,7 @@ function LeadRow({ l, selected, onToggle, nameOf, isDupe, onDupeClick, template 
 // Mobile card — same data as a row, stacked so nothing gets truncated on a
 // phone. The whole card is tappable (opens the lead); the checkbox + duplicate
 // icon stop propagation.
-function LeadCard({ l, selected, onToggle, nameOf, isDupe, onDupeClick }: { l: LeadListRow; selected: boolean; onToggle: (id: string) => void; nameOf: Map<string, string>; isDupe?: boolean; onDupeClick?: (id: string) => void }) {
+function LeadCard({ navigationSearch, l, selected, onToggle, nameOf, isDupe, onDupeClick }: { navigationSearch: LeadSearch; l: LeadListRow; selected: boolean; onToggle: (id: string) => void; nameOf: Map<string, string>; isDupe?: boolean; onDupeClick?: (id: string) => void }) {
   const interestMeta = INTERESTS.find((i) => i.id === l.interest);
   const stageMeta = STAGES.find((s) => s.id === l.stage);
   const overdue = l.next_follow_up_at && new Date(l.next_follow_up_at) < new Date();
@@ -964,7 +892,7 @@ function LeadCard({ l, selected, onToggle, nameOf, isDupe, onDupeClick }: { l: L
       <div className="pt-1 shrink-0" onClick={(e) => { e.stopPropagation(); }}>
         <Checkbox checked={selected} onCheckedChange={() => onToggle(l.id)} aria-label="Select lead" />
       </div>
-      <Link to="/leads/$id" params={{ id: l.id }} className="flex-1 min-w-0 space-y-1.5">
+      <Link to="/leads/$id" params={{ id: l.id }} search={navigationSearch} className="flex-1 min-w-0 space-y-1.5">
         {/* Top: name + interest + dupe */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-medium">{l.client_name}</span>
