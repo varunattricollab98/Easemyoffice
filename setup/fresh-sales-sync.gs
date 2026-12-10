@@ -2,10 +2,14 @@
 // Set FRESH_SALES_SYNC_TOKEN in Script Properties to the same random secret
 // configured in the Supabase Edge Function. Never put secrets in source control.
 function syncFreshSalesToCRM() {
+  return runFreshSalesSync_(false);
+}
+function runFreshSalesSync_(force) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return;
+  if (!lock.tryLock(1000)) { console.log("Another sync is running; skipped."); return false; }
   try {
-    const token = PropertiesService.getScriptProperties().getProperty("FRESH_SALES_SYNC_TOKEN");
+    const props = PropertiesService.getScriptProperties();
+    const token = props.getProperty("FRESH_SALES_SYNC_TOKEN");
     if (!token) throw new Error("Missing FRESH_SALES_SYNC_TOKEN");
     const ss = SpreadsheetApp.openById("189ecfAjzFI4qHlYGRvdPfdmrpg8IOEmNO8rvM6_v6q4");
     const sheet = ss.getSheets().find(s => s.getSheetId() === 1883858588);
@@ -21,15 +25,26 @@ function syncFreshSalesToCRM() {
       sheet_agent: str(r[1]), sales_amount: num(r[19]), profit: num(r[25]), vo_status: str(r[27]), email: str(r[30]), phone: str(r[31])
     }));
     if (rows.length < 1 || new Set(rows.map(r => r.booking_id)).size !== rows.length) throw new Error("Invalid or duplicate booking IDs");
-    const resp = UrlFetchApp.fetch("https://cfzwdlibvxksrxcrsvpp.supabase.co/functions/v1/sync-fresh-sales-sheet", {method:"post",contentType:"application/json",headers:{"x-sync-token":token},payload:JSON.stringify({rows}),muteHttpExceptions:true});
+    const payload = JSON.stringify({rows});
+    const digest = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, payload, Utilities.Charset.UTF_8));
+    const lastSuccess = Number(props.getProperty("FRESH_SALES_LAST_SUCCESS_MS") || "0");
+    // Recheck every minute; also refresh every 15 minutes even if the sheet is unchanged,
+    // so new CRM lead matches are reflected and the dashboard sync timestamp stays fresh.
+    if (!force && digest === props.getProperty("FRESH_SALES_LAST_DIGEST") && Date.now() - lastSuccess < 15 * 60 * 1000) {
+      console.log("No changes; skipped upload.");
+      return true;
+    }
+    const resp = UrlFetchApp.fetch("https://cfzwdlibvxksrxcrsvpp.supabase.co/functions/v1/sync-fresh-sales-sheet", {method:"post",contentType:"application/json",headers:{"x-sync-token":token},payload:payload,muteHttpExceptions:true});
     if(resp.getResponseCode() !== 200) throw new Error("Sync failed: HTTP "+resp.getResponseCode());
     const result = JSON.parse(resp.getContentText());
     if(!result.ok) throw new Error("Sync rejected");
+    props.setProperties({FRESH_SALES_LAST_DIGEST:digest,FRESH_SALES_LAST_SUCCESS_MS:String(Date.now())});
     console.log("Synced "+result.summary.rows+" booking records");
+    return true;
   } finally { lock.releaseLock(); }
 }
 function installFreshSalesSync() {
-  syncFreshSalesToCRM();
+  if (!runFreshSalesSync_(true)) throw new Error("Sync already running; retry after it finishes.");
   ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==="syncFreshSalesToCRM").forEach(t=>ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger("syncFreshSalesToCRM").timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger("syncFreshSalesToCRM").timeBased().everyMinutes(1).create();
 }
