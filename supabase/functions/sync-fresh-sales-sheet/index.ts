@@ -8,7 +8,23 @@ async function equal(a:string,b:string) {
 Deno.serve(async req => {
   if(req.method!=="POST")return json({ok:false},405);
   const expected=Deno.env.get("FRESH_SALES_SYNC_TOKEN")??"";
-  if(expected.length<32||!await equal(req.headers.get("x-sync-token")??"",expected))return json({ok:false},401);
+  if(!expected) {
+    console.warn("Fresh sales sync: server secret not set");
+    return json({ok:false,code:"SYNC_SECRET_NOT_SET"},503);
+  }
+  if(expected.length<32) {
+    console.warn("Fresh sales sync: server secret too short");
+    return json({ok:false,code:"SYNC_SECRET_TOO_SHORT"},503);
+  }
+  const supplied = req.headers.get("x-sync-token") ?? "";
+  if(!supplied) {
+    console.warn("Fresh sales sync: token header absent");
+    return json({ok:false,code:"SYNC_HEADER_MISSING"},401);
+  }
+  if(!await equal(supplied,expected)) {
+    console.warn("Fresh sales sync: token mismatch");
+    return json({ok:false,code:"SYNC_TOKEN_MISMATCH"},401);
+  }
   try {
     const raw=await req.text();
     if(raw.length>4000000)return json({ok:false},413);
