@@ -26,6 +26,7 @@ import {
   Download,
   Info,
 } from "lucide-react";
+import { SimpleSalesDashboard } from "@/components/dashboard/simple-sales-dashboard";
 import { HeroOfMonth } from "@/components/dashboard/hero-of-month";
 import { useAuth } from "@/lib/auth";
 import { useDashboardScope } from "@/lib/dashboard-queries";
@@ -168,6 +169,8 @@ function SalesPerformancePage() {
           <Download className="h-4 w-4 mr-1" /> Export CSV
         </Button>
       </div>
+
+      {isAdmin && <SimpleSalesDashboard adminView />}
 
       {/* Period filter */}
       <Card>
