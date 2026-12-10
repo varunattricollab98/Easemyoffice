@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,6 +20,7 @@ const istDate = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60_000
 export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolean }) {
   const { user, profile, isAdmin, roles } = useAuth();
   const [selected, setSelected] = useState("");
+  const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"]>("this_month");
   const canSelect = adminView && isAdmin;
   const agents = useQuery({
     queryKey: ["simple-sales-agents", user?.id],
@@ -91,94 +92,96 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     const pct = (value-prior)/prior*100;
     return { text: (pct>0?"+":"")+pct.toFixed(1)+"%", color: pct>0?"text-emerald-600":pct<0?"text-rose-600":"text-muted-foreground" };
   };
-  const maxSales = Math.max(1,...(d?.months.map(m=>m.missingSales?0:Math.max(0,m.sales))??[]));
-  const columns = [
-    "Leads received", "Leads catered", "Leads converted", "Bookings", "Conversion rate",
-    "Sales", "Profit", "Profit per booking", "Lead cost",
-  ];
+  const active = d?.periods.find(p => p.id === period);
+  const maxSales = Math.max(1,...(d?.months.map(m=>m.missingSales?0:Math.abs(m.sales))??[]));
+  const hasSales = d?.months.some(m=>!m.missingSales && m.sales!==0);
+  const hasNegativeSales = d?.months.some(m=>!m.missingSales && m.sales<0);
+  const rate = (catered:number, converted:number) => catered ? (100*converted/catered).toFixed(1)+"%" : "—";
+  const kpis = active ? [
+    {label:"Leads received", value:String(active.received), icon:Users, tone:"bg-blue-500/10 text-blue-600"},
+    {label:"Leads converted", value:String(active.converted), icon:UserCheck, tone:"bg-teal-500/10 text-teal-600"},
+    {label:"Bookings", value:String(active.bookings), icon:BriefcaseBusiness, tone:"bg-violet-500/10 text-violet-600"},
+    {label:"Sales", value:active.missingSales?"Incomplete":money(active.sales), icon:IndianRupee, tone:"bg-indigo-500/10 text-indigo-600"},
+    {label:"Profit", value:active.missingProfit?"Incomplete":money(active.profit), icon:TrendingUp, tone:"bg-emerald-500/10 text-emerald-600"},
+    {label:"Conversion rate", value:rate(active.catered,active.converted), icon:Percent, tone:"bg-amber-500/10 text-amber-600"},
+  ] : [];
+  const comparisons = current && previous ? [
+    {label:"Sales", value:current.missingSales?"Incomplete":money(current.sales), prior:previous.missingSales?"Incomplete":money(previous.sales), icon:IndianRupee, ...growth(current.sales,previous.sales,!!(current.missingSales||previous.missingSales))},
+    {label:"Profit", value:current.missingProfit?"Incomplete":money(current.profit), prior:previous.missingProfit?"Incomplete":money(previous.profit), icon:TrendingUp, ...growth(current.profit,previous.profit,!!(current.missingProfit||previous.missingProfit))},
+    {label:"Bookings", value:String(current.bookings), prior:String(previous.bookings), icon:BriefcaseBusiness, ...growth(current.bookings,previous.bookings)},
+  ] : [];
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h1 className="text-2xl font-semibold tracking-tight">{canSelect ? "Individual sales dashboard" : "My Sales Dashboard"}</h1><p className="text-sm text-muted-foreground">{canSelect ? "Select a salesperson" : `Welcome, ${profile?.full_name || "Sales"}`}</p></div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{canSelect ? "Individual sales dashboard" : "My Sales Dashboard"}</h1>
+          <p className="text-sm text-muted-foreground">{canSelect ? "Select a salesperson" : `Welcome, ${profile?.full_name || "Sales"}`}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           {canSelect && <Select value={selected} onValueChange={setSelected}><SelectTrigger className="w-52"><SelectValue placeholder="Select salesperson" /></SelectTrigger><SelectContent>{agents.data?.map(p => <SelectItem key={p.id} value={p.id}>{p.full_name || p.id}</SelectItem>)}</SelectContent></Select>}
+          <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-1" role="group" aria-label="Performance period">
+            {PERIODS.map(p=><Button key={p.id} variant="ghost" size="sm" aria-pressed={period===p.id} onClick={()=>setPeriod(p.id)} className={`h-7 px-2.5 text-xs rounded-md ${period===p.id?"bg-background shadow-sm text-foreground font-semibold":"text-muted-foreground"}`}>{p.id==="all"?"Total":p.label}</Button>)}
+          </div>
           <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh performance" disabled={!uid || stats.isFetching} onClick={() => stats.refetch()}><RefreshCw className={"h-4 w-4 "+(stats.isFetching?"animate-spin":"")} /></Button>
         </div>
       </div>
       {agents.isError && canSelect && <p className="text-sm text-destructive">Unable to load salespeople.</p>}
-      {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d ? <div className="h-64 rounded-xl border bg-muted/30 animate-pulse"/> : <>
-        <Card className="rounded-xl shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-1">
-            <h2 className="text-base font-semibold">Personal performance</h2>
-            <span className="text-xs text-muted-foreground">India time</span>
+      {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d || !active ? <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">{Array.from({length:6},(_,i)=><div key={i} className="h-24 rounded-xl border bg-muted/30 animate-pulse"/>)}</div> : <>
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            {kpis.map(k=><Card key={k.label} className="min-w-0 rounded-xl shadow-sm border-border/60"><CardContent className="p-3 md:p-4">
+              <div className="flex justify-between items-center gap-2"><span className="text-xs font-medium text-muted-foreground leading-tight">{k.label}</span><span className={`rounded-lg p-1.5 shrink-0 ${k.tone}`}><k.icon className="h-4 w-4" aria-hidden="true"/></span></div>
+              <div className={`mt-2 font-semibold tabular-nums tracking-tight break-words ${k.value==="Incomplete"?"text-sm text-amber-600":"text-xl md:text-2xl"}`}>{k.value}</div>
+            </CardContent></Card>)}
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-card px-3 py-2 text-xs">
+            <div className="flex justify-between items-center gap-2"><span className="text-muted-foreground">Leads catered</span><strong className="tabular-nums">{active.catered}</strong></div>
+            <div className="flex justify-between items-center gap-2 sm:border-l sm:pl-4"><span className="text-muted-foreground">Profit per booking</span><strong className="tabular-nums">{active.missingProfit?"Incomplete":active.bookings?money(active.profit/active.bookings):"—"}</strong></div>
+            <div className="flex justify-between items-center gap-2 sm:border-l sm:pl-4"><span className="text-muted-foreground">Lead cost</span><strong className="tabular-nums">{money(active.received*LEAD_COST)}</strong></div>
+          </div>
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1"><h2 className="text-sm font-semibold">This month’s performance</h2><span className="text-xs text-muted-foreground">Compared with the same dates last month</span></div>
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,1.15fr)_minmax(0,3fr)] gap-3">
+            <Card className="rounded-xl shadow-sm border-border/60"><CardContent className="p-3">
+              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Sales trend</span><span className="text-[11px] text-muted-foreground">6 months</span></div>
+              {!hasSales && !d.months.some(m=>m.missingSales) ? <div className="h-[90px] flex items-center justify-center text-xs text-muted-foreground">No sales recorded yet</div> :
+                <div className="flex gap-2 h-[90px] mt-1" role="img" aria-label="Monthly sales trend; exact amounts in the six-month comparison below">
+                  {d.months.map(m=><div key={m.id} className="flex-1 flex flex-col min-w-0" title={m.label+": "+(m.missingSales?"Incomplete":money(m.sales))}>
+                    <div className="relative flex-1 w-full">
+                      <div className={`absolute w-full border-t border-border/60 ${hasNegativeSales?"top-1/2":"bottom-0"}`}/>
+                      {!m.missingSales && <div className={`absolute left-1/4 w-1/2 rounded-sm ${m.sales<0?"bg-rose-400":m.current?"bg-primary":"bg-primary/40"}`} style={{height:Math.abs(m.sales)/maxSales*(hasNegativeSales?33:66)+"px",...(m.sales<0?{top:"50%"}:hasNegativeSales?{bottom:"50%"}:{bottom:0})}}/>}
+                      {m.missingSales && <span className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">—</span>}
+                    </div>
+                    <span className={`text-[10px] mt-1 text-center ${m.current?"font-semibold text-primary":"text-muted-foreground"}`}>{m.label.split(" ")[0]}</span>
+                  </div>)}
+                </div>}
+            </CardContent></Card>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {comparisons.map(k=>{const Icon=k.text.startsWith("+")?ArrowUpRight:k.text.startsWith("-")?ArrowDownRight:Minus;return <Card key={k.label} className="rounded-xl shadow-sm border-border/60"><CardContent className="p-3 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2"><span className="text-xs text-muted-foreground font-medium">{k.label}</span><k.icon className="h-4 w-4 text-muted-foreground"/></div>
+                <div className="text-xl font-semibold tabular-nums tracking-tight break-words">{k.value}</div>
+                <div className={`flex items-center gap-1 text-xs font-medium ${k.color}`}><Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true"/>{k.text}</div>
+                <div className="text-[11px] text-muted-foreground">Prior MTD: {k.prior}</div>
+              </CardContent></Card>})}
+            </div>
+          </div>
+        </div>
+        <Card className="rounded-xl shadow-sm overflow-hidden border-border/60">
+          <div className="px-4 py-2.5 flex flex-wrap justify-between items-center gap-1"><h2 className="text-sm font-semibold">6-month comparison</h2><span className="text-[11px] text-muted-foreground">Current month to date · Earlier months in full</span></div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] table-fixed text-sm tabular-nums">
-              <thead className="bg-muted/40 text-muted-foreground"><tr>
-                <th scope="col" className="w-[14%] text-left px-3 py-3 font-medium">Performance period</th>
-                {columns.map(c => <th key={c} scope="col" className="text-right px-2 py-3 font-medium text-xs leading-tight whitespace-normal">{c}</th>)}
-              </tr></thead>
-              <tbody>
-                {d.periods.map(p => {
-                  const isTotal = p.id === "all";
-                  const values = [
-                    String(p.received), String(p.catered), String(p.converted), String(p.bookings),
-                    p.catered ? (100*p.converted/p.catered).toFixed(1)+"%" : "—",
-                    p.missingSales ? "Incomplete" : money(p.sales),
-                    p.missingProfit ? "Incomplete" : money(p.profit),
-                    p.missingProfit ? "Incomplete" : p.bookings ? money(p.profit/p.bookings) : "—",
-                    money(p.received*LEAD_COST),
-                  ];
-                  return <tr key={p.id} className={isTotal ? "border-t-2 bg-primary/5 font-semibold" : "border-t hover:bg-muted/20"}>
-                    <th scope="row" className="text-left px-3 py-2.5 text-sm font-semibold">{p.label}</th>
-                    {values.map((v,i) => <td key={columns[i]} className={`text-right px-2 py-2.5 font-medium break-words ${v==="Incomplete"?"text-amber-600 text-xs":i===2||i===4||i===6?"text-emerald-600":""}`}>{v}</td>)}
-                  </tr>;
-                })}
-              </tbody>
+            <table className="w-full min-w-[740px] text-xs tabular-nums">
+              <thead className="bg-muted/40 text-muted-foreground"><tr>{["Month","Leads received","Catered","Converted","Bookings","Conversion","Sales","Profit"].map((k,i)=><th scope="col" key={k} className={`px-3 py-2 font-medium whitespace-nowrap ${i===0?"text-left":"text-right"}`}>{k}</th>)}</tr></thead>
+              <tbody>{d.months.map(m=><tr key={m.id} className={m.current?"bg-primary/5 font-semibold":"hover:bg-muted/20"}>
+                <th scope="row" className={`text-left px-3 py-1.5 whitespace-nowrap font-medium ${m.current?"text-primary":""}`}>{m.label}{m.current?" · MTD":""}</th>
+                {[String(m.received),String(m.catered),String(m.converted),String(m.bookings),rate(m.catered,m.converted),m.missingSales?"Incomplete":money(m.sales),m.missingProfit?"Incomplete":money(m.profit)].map((v,i)=><td key={i} className={`text-right px-3 py-1.5 whitespace-nowrap ${v==="Incomplete"?"text-amber-600":i===6?"text-emerald-600":""}`}>{v}</td>)}
+              </tr>)}</tbody>
             </table>
           </div>
         </Card>
-        {current && previous && <Card className="rounded-xl shadow-sm overflow-hidden">
-          <div className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2">
-            <div><h2 className="text-base font-semibold">My monthly performance</h2><p className="text-xs text-muted-foreground">Current month vs same dates last month</p></div>
-            <div className="grid grid-cols-3 gap-4 md:gap-8">
-              {[
-                {label:"Sales", value:current.missingSales?"Incomplete":money(current.sales), ...growth(current.sales,previous.sales,!!(current.missingSales||previous.missingSales))},
-                {label:"Profit", value:current.missingProfit?"Incomplete":money(current.profit), ...growth(current.profit,previous.profit,!!(current.missingProfit||previous.missingProfit))},
-                {label:"Bookings", value:String(current.bookings), ...growth(current.bookings,previous.bookings)},
-              ].map(k=><div key={k.label} className="text-xs"><div className="text-muted-foreground">{k.label}</div><div className="font-semibold tabular-nums">{k.value} <span className={k.color+" text-[11px]"}>{k.text}</span></div></div>)}
-            </div>
-          </div>
-          <div className="grid grid-cols-1 xl:grid-cols-[minmax(200px,1fr)_minmax(0,3fr)]">
-            <div className="px-4 py-2 xl:border-r border-b xl:border-b-0">
-              <div className="text-xs font-medium text-muted-foreground mb-1">Sales trend · 6 months</div>
-              <div className="flex items-end gap-2 h-[104px]" role="img" aria-label="Six-month sales trend, values listed in monthly comparison table">
-                {d.months.map(m=><div key={m.id} className="flex flex-col items-center justify-end flex-1 h-full min-w-0" title={m.label+": "+(m.missingSales?"Incomplete":money(m.sales))}>
-                  <div className="flex-1 w-full flex items-end justify-center"><div className={`w-full max-w-8 rounded-t-sm ${m.missingSales?"bg-muted":m.current?"bg-primary":"bg-primary/35"}`} style={{height:m.missingSales?"2px":Math.max(2,Math.max(0,m.sales)/maxSales*76)+"px"}} /></div>
-                  <span className="text-[10px] text-muted-foreground mt-1 whitespace-nowrap">{m.label.split(" ")[0]}</span>
-                </div>)}
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[580px] table-fixed text-xs tabular-nums">
-                <thead className="bg-muted/40 text-muted-foreground"><tr><th scope="col" className="w-[23%] text-left px-3 py-2 font-medium">Metric</th>{d.months.map(m=><th scope="col" key={m.id} className={`text-right px-2 py-2 font-medium ${m.current?"bg-primary/5 text-primary":""}`}>{m.label}{m.current?" MTD":""}</th>)}</tr></thead>
-                <tbody>{[
-                  {label:"Sales", values:d.months.map(m=>m.missingSales?"Incomplete":money(m.sales))},
-                  {label:"Profit", values:d.months.map(m=>m.missingProfit?"Incomplete":money(m.profit))},
-                  {label:"Bookings", values:d.months.map(m=>String(m.bookings))},
-                  {label:"Leads received", values:d.months.map(m=>String(m.received))},
-                  {label:"Leads catered", values:d.months.map(m=>String(m.catered))},
-                  {label:"Leads converted", values:d.months.map(m=>String(m.converted))},
-                  {label:"Conversion rate", values:d.months.map(m=>m.catered?(100*m.converted/m.catered).toFixed(1)+"%":"—")},
-                ].map(metric=><tr key={metric.label} className="border-t"><th scope="row" className="text-left px-3 py-1 font-medium">{metric.label}</th>{metric.values.map((v,i)=><td key={d.months[i].id} className={`text-right px-2 py-1 break-words ${d.months[i].current?"bg-primary/5 font-semibold":""} ${v==="Incomplete"?"text-amber-600":""}`}>{v}</td>)}</tr>)}</tbody>
-              </table>
-            </div>
-          </div>
-          <p className="px-4 py-1.5 text-[11px] text-muted-foreground border-t">Earlier months are full months; current month is month-to-date. Growth compares the same elapsed days. Based on available CRM and sheet history.</p>
-        </Card>}
         {total && (total.missingSales > 0 || total.missingProfit > 0 || d.undated > 0) && <p className="text-xs text-amber-600">Sheet review: {total.missingSales} missing sales amounts, {total.missingProfit} missing profit amounts; {d.undated} undated booking(s) excluded.</p>}
         {Date.now() - new Date(d.lastSynced).getTime() > 60*60_000 && <p className="text-xs text-amber-600">Booking sheet data may be stale.</p>}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Periods overlap; Total counts each unique lead once across available CRM activity and dated sheet history, not the sum of the rows. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
+        <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-muted-foreground"><span>India time · Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Periods overlap; Total counts each unique lead once across available CRM activity and dated sheet history, not the sum of the periods. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
       </>}
     </section>
   );
