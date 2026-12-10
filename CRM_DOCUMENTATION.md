@@ -28,6 +28,16 @@
 - Skeleton loader + batched fetch for speed
 - Prefetch next page + thread on hover
 
+### Fresh-sales booking source — owner decision (10 Dec 2026)
+
+- The permanent source of truth for fresh bookings is the private Google spreadsheet `EMO Sales Sheet _ FY 2026 - 2027`, tab `VO Sales FY 26-27` (sheet ID 1883858588). Sales staff submit the new Google booking form, not independent CRM fresh booking entries.
+- The original CRM `bookings` records are **legacy operational history**, not a second fresh-sales reporting source. Preserve all original IDs, linked leads, payment records, email history, reminders, booking updates and renewal/documentation references. Do not truncate or hard-delete them. Do not add their amounts to the sheet totals.
+- At the initial reconciliation, 462 CRM bookings existed; 461 matched the sheet by Booking ID. The sheet snapshot contained 577 unique bookings. These are point-in-time counts, not ongoing totals.
+- Read-only sheet synchronization uses `fresh_sales_sheet_bookings` and the private token-authenticated `sync-fresh-sales-sheet` function. Booking ID is the deduplication key. Use recorded Amount After TDS and Profit; do not deduct the fixed ₹900 per catered lead from profit. Missing or ambiguous data must be flagged, not treated as zero. The renewals tab remains separate.
+- The new personal sales dashboard and admin individual salesperson selector read the sheet snapshot. The old operational records and legacy reports still exist until the full cutover. Do not imply that every existing report has switched sources.
+- Cutover gate: install the 15-minute Apps Script trigger, verify a successful automatic snapshot refresh, confirm salesperson access and source totals, and switch fresh-booking views/entry points to the sheet before retiring the old operational entry path. Keep legacy records available to authorized staff for historical references. Do not retire any renewal, payment, documentation or reminder workflow without separately verifying its dependencies.
+- Demo Sales is a testing account; keep its data separate from real performance reporting. No real bookings should be created for testing.
+
 ### Bookings
 - Add new booking (with auto Booking ID, plan autofill via Mastercodes datalist)
 - Google Sheet sync (new bookings → sheet automatically)
