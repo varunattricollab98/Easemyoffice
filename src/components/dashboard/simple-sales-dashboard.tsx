@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { leadPeriodBounds } from "@/lib/lead-periods";
 import { fetchAllReportRows } from "@/lib/report-pagination";
+import { PendingLeadAlerts } from "@/components/dashboard/pending-lead-alerts";
 type SheetBooking = { booking_id: string; booking_date: string; lead_id: string | null; sales_amount: number | null; profit: number | null; vo_status: string | null };
 // Reporting tables were added separately from the generated CRM types.
 const reportingDb = supabase as any;
@@ -165,6 +166,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
             <div className="flex justify-between items-center gap-2 sm:border-l sm:pl-4"><span className="text-muted-foreground">Profit per booking</span><strong className="tabular-nums">{active.missingProfit?"Incomplete":active.bookings?money(active.profit/active.bookings):"—"}</strong></div>
           </div>
         </div>
+        {uid && user?.id && <PendingLeadAlerts key={uid} uid={uid} viewerId={user.id} />}
         <div className="space-y-2">
           <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1"><h2 className="text-sm font-semibold">This month’s performance</h2><span className="text-xs text-muted-foreground">Compared with the same dates last month</span></div>
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,1.15fr)_minmax(0,3fr)] gap-3">
