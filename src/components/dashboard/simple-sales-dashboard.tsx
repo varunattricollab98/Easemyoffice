@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus, CalendarDays } from "lucide-react";
+import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus, CalendarDays, Wallet } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -117,6 +117,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     {label:"Bookings", value:String(active.bookings), icon:BriefcaseBusiness, tone:"bg-violet-500/10 text-violet-600"},
     {label:"Sales", value:active.missingSales?"Incomplete":money(active.sales), icon:IndianRupee, tone:"bg-indigo-500/10 text-indigo-600"},
     {label:"Profit", value:active.missingProfit?"Incomplete":money(active.profit), icon:TrendingUp, tone:"bg-emerald-500/10 text-emerald-600"},
+    {label:"Lead cost", value:money(active.received*LEAD_COST), icon:Wallet, tone:"bg-amber-500/15 text-amber-700 dark:text-amber-300"},
     {label:"Conversion rate", value:rate(active.catered,active.converted), icon:Percent, tone:"bg-amber-500/10 text-amber-600"},
   ] : [];
   const comparisons = current && previous ? [
@@ -150,19 +151,18 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
         </div>
       </div>
       {agents.isError && canSelect && <p className="text-sm text-destructive">Unable to load salespeople.</p>}
-      {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d || !active ? <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">{Array.from({length:6},(_,i)=><div key={i} className="h-24 rounded-xl border bg-muted/30 animate-pulse"/>)}</div> : <>
+      {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-4 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d || !active ? <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">{Array.from({length:7},(_,i)=><div key={i} className="h-24 rounded-xl border bg-muted/30 animate-pulse"/>)}</div> : <>
         {period==="custom" && <p className="text-xs text-muted-foreground">Overview: {custom.from} to {custom.to} (inclusive · IST)</p>}
         <div className="space-y-2">
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-            {kpis.map(k=><Card key={k.label} className="min-w-0 rounded-xl shadow-sm border-border/60"><CardContent className="p-3 md:p-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
+            {kpis.map(k=><Card key={k.label} className={`min-w-0 rounded-xl shadow-sm ${k.label==="Lead cost"?"border-amber-500/40 bg-amber-500/[0.04]":"border-border/60"}`}><CardContent className="p-3">
               <div className="flex justify-between items-center gap-2"><span className="text-xs font-medium text-muted-foreground leading-tight">{k.label}</span><span className={`rounded-lg p-1.5 shrink-0 ${k.tone}`}><k.icon className="h-4 w-4" aria-hidden="true"/></span></div>
-              <div className={`mt-2 font-semibold tabular-nums tracking-tight break-words ${k.value==="Incomplete"?"text-sm text-amber-600":"text-xl md:text-2xl"}`}>{k.value}</div>
+              <div className={`mt-2 font-semibold tabular-nums tracking-tight break-words ${k.value==="Incomplete"?"text-sm text-amber-600":k.label==="Lead cost"?"text-xl 2xl:text-2xl text-amber-700 dark:text-amber-300":"text-xl 2xl:text-2xl"}`}>{k.value}</div>
             </CardContent></Card>)}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-card px-3 py-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-card px-3 py-2 text-xs">
             <div className="flex justify-between items-center gap-2"><span className="text-muted-foreground">Leads catered</span><strong className="tabular-nums">{active.catered}</strong></div>
             <div className="flex justify-between items-center gap-2 sm:border-l sm:pl-4"><span className="text-muted-foreground">Profit per booking</span><strong className="tabular-nums">{active.missingProfit?"Incomplete":active.bookings?money(active.profit/active.bookings):"—"}</strong></div>
-            <div className="flex justify-between items-center gap-2 sm:border-l sm:pl-4"><span className="text-muted-foreground">Lead cost</span><strong className="tabular-nums">{money(active.received*LEAD_COST)}</strong></div>
           </div>
         </div>
         <div className="space-y-2">
