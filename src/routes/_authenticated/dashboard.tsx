@@ -9,6 +9,7 @@ import { KpiStrip, resetWidgetLayout } from "@/components/dashboard/widget-grid"
 // primary block, and it only depends on react-query + shadcn/lucide, all of
 // which are already in this bundle. Lazy-loading it just bought a skeleton
 // flash on the one section the team opens the dashboard to see.
+import { SimpleSalesDashboard } from "@/components/dashboard/simple-sales-dashboard";
 import { ManagementLeadCounts } from "@/components/dashboard/management-lead-counts";
 import { HeroOfMonth } from "@/components/dashboard/hero-of-month";
 
@@ -185,6 +186,19 @@ function DashboardPage() {
   // Redirect renewal-only users before rendering the sales dashboard.
   if (isRenewalOnly && dashView === "fresh") {
     setDashView("renewals");
+  }
+
+  // Salespeople get the focused personal dashboard; admins retain their existing views.
+  if (!isAdmin && roles.includes("sales") && dashView !== "renewals") {
+    return <div className="p-5 md:p-10 max-w-[1400px] mx-auto space-y-5">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {roles.includes("renewals") && <Button variant="outline" size="sm" onClick={() => setDashView("renewals")}>Renewals</Button>}
+        <QuickPunch />
+        <Suspense fallback={null}><NewBookingDialog /></Suspense>
+        <Button asChild><Link to="/leads/new"><Plus className="h-4 w-4 mr-1" />New Lead</Link></Button>
+      </div>
+      <SimpleSalesDashboard />
+    </div>;
   }
 
   // Documentation-only users see their own dedicated dashboard
