@@ -8,8 +8,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { leadPeriodBounds, type LeadPeriod } from "@/lib/lead-periods";
 import { fetchAllReportRows } from "@/lib/report-pagination";
-import { isRenewalBooking } from "@/lib/booking-kind";
-import { bookingRevenue } from "@/lib/report-metrics";
+type SheetBooking = { booking_id: string; lead_id: string | null; sales_amount: number | null; profit: number | null; vo_status: string | null };
+// Reporting tables were added separately from the generated CRM types.
+const reportingDb = supabase as any;
 
 const LEAD_COST = 900;
 const PERIODS = [{ id: "today", label: "Today" }, { id: "this_week", label: "This week" }, { id: "this_month", label: "This month" }] as const;
@@ -40,24 +41,22 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     queryFn: async () => {
       if (!uid) throw new Error("Select a salesperson");
       const { from, until } = leadPeriodBounds(period)!;
-      const [activities, bookingRows] = await Promise.all([
+      const [activities, bookingRows, sync, undated] = await Promise.all([
         fetchAllReportRows((start, end) => supabase.from("lead_activities").select("id, lead_id, type, title").eq("actor_id", uid).gte("created_at", from).lt("created_at", until).order("id").range(start,end)),
-        fetchAllReportRows((start,end) => supabase.from("bookings").select("id, lead_id, total_amount, amount_after_tds, profit, external_booking_id, booking_source, renewal_status, vo_status").eq("sales_agent_id", uid).gte("booking_date", istDate(from)).lt("booking_date", istDate(until)).order("id").range(start,end)),
+        fetchAllReportRows<SheetBooking>((start,end) => reportingDb.from("fresh_sales_sheet_bookings").select("booking_id, lead_id, sales_amount, profit, vo_status").eq("sales_agent_id", uid).gte("booking_date", istDate(from)).lt("booking_date", istDate(until)).order("booking_id").range(start,end)),
+        reportingDb.from("fresh_sales_sheet_sync_state").select("last_synced_at").eq("singleton",true).single(),
+        reportingDb.from("fresh_sales_sheet_bookings").select("booking_id",{count:"exact",head:true}).eq("sales_agent_id",uid).is("booking_date",null),
       ]);
-      const seen = new Set<string>();
-      const bookings = bookingRows.filter(b => {
-        if (isRenewalBooking(b) || /^(cancelled|canceled)$/i.test(b.vo_status?.trim() ?? "")) return false;
-        const key = b.external_booking_id?.trim().toLowerCase() || b.id;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+      if (sync.error || undated.error || !sync.data?.last_synced_at) throw new Error("Booking sheet has not synced");
+      const bookings = bookingRows.filter(b => !/^(cancelled|canceled)$/i.test(b.vo_status?.trim() ?? ""));
       const handled = new Set(activities.filter(a => ["call","whatsapp","email"].includes(a.type) || (a.type === "followup" && a.title === "Follow-up completed")).map(a => a.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
       const converted = new Set(bookings.map(b => b.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
       converted.forEach(id => handled.add(id));
-      const sales = bookings.reduce((sum,b) => sum + bookingRevenue(b),0);
+      const missingSales = bookings.filter(b => b.sales_amount == null).length;
+      const missingProfit = bookings.filter(b => b.profit == null).length;
+      const sales = bookings.reduce((sum,b) => sum + Number(b.sales_amount ?? 0),0);
       const profit = bookings.reduce((sum,b) => sum + Number(b.profit ?? 0),0);
-      return { catered: handled.size, converted: converted.size, bookings: bookings.length, sales, profit, unlinked: bookings.filter(b => !b.lead_id).length };
+      return { catered: handled.size, converted: converted.size, bookings: bookings.length, sales, profit, missingSales, missingProfit, undated: undated.count ?? 0, lastSynced: String(sync.data.last_synced_at), unlinked: bookings.filter(b => !b.lead_id).length };
     },
   });
   if (!allowed) return null;
@@ -67,9 +66,9 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     { label: "Leads converted", value: String(d.converted), icon: UserCheck, color: "text-emerald-600" },
     { label: "Total bookings", value: String(d.bookings), icon: BriefcaseBusiness, color: "text-blue-600" },
     { label: "Conversion rate", value: d.catered ? (100*d.converted/d.catered).toFixed(1)+"%" : "—", icon: Percent, color: "text-emerald-600" },
-    { label: "Total sales", value: money(d.sales), icon: IndianRupee, color: "text-blue-600" },
-    { label: "Total profit", value: money(d.profit), icon: TrendingUp, color: "text-emerald-600" },
-    { label: "Profit per booking", value: d.bookings ? money(d.profit/d.bookings) : "—", icon: Wallet, color: "text-violet-600" },
+    { label: "Total sales", value: d.missingSales ? "Incomplete" : money(d.sales), icon: IndianRupee, color: "text-blue-600" },
+    { label: "Total profit", value: d.missingProfit ? "Incomplete" : money(d.profit), icon: TrendingUp, color: "text-emerald-600" },
+    { label: "Profit per booking", value: d.missingProfit ? "Incomplete" : d.bookings ? money(d.profit/d.bookings) : "—", icon: Wallet, color: "text-violet-600" },
     { label: "Cost of catered leads", value: money(d.catered*LEAD_COST), icon: Calculator, color: "text-amber-600", hint: d.catered+" leads × "+money(LEAD_COST) },
   ] : [];
   return (
@@ -85,7 +84,9 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       {agents.isError && canSelect && <p className="text-sm text-destructive">Unable to load salespeople.</p>}
       {!uid ? <p className="text-sm text-muted-foreground">Choose a salesperson to view their figures.</p> : stats.isError ? <Card><CardContent className="p-5 text-sm text-destructive">Unable to load complete performance data. <Button variant="outline" size="sm" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : !d ? <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{Array.from({length:8},(_,i)=><div key={i} className="h-28 rounded-2xl border bg-muted/30 animate-pulse"/>)}</div> : <>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">{cards.map(k => <Card key={k.label} className="rounded-2xl shadow-sm"><CardContent className="p-4 md:p-5 space-y-3"><div className="flex justify-between items-center gap-2"><span className="text-xs md:text-sm font-medium text-muted-foreground">{k.label}</span><k.icon className={`h-5 w-5 shrink-0 ${k.color}`}/></div><div className="text-xl md:text-2xl font-semibold tabular-nums break-words">{k.value}</div>{k.hint && <div className="text-xs text-muted-foreground">{k.hint}</div>}</CardContent></Card>)}</div>
-        <p className="text-xs text-muted-foreground">India time · Unique leads with a logged call, WhatsApp, email, completed follow-up or linked fresh booking in the selected period. Converted leads are distinct linked bookings; {d.unlinked} unlinked booking(s) count toward bookings and sales, not conversions. Sales use recorded booking value after TDS; profit is unchanged. Lead cost is indicative, not deducted from profit. Source: existing CRM bookings; new form sheet is not connected yet.</p>
+        {(d.missingSales > 0 || d.missingProfit > 0 || d.undated > 0) && <p className="text-sm text-amber-600">Sheet data needs review: {d.missingSales} missing sales amounts, {d.missingProfit} missing profit amounts in this period; {d.undated} undated booking(s) excluded from date filters.</p>}
+        {Date.now() - new Date(d.lastSynced).getTime() > 60*60_000 && <p className="text-sm text-amber-600">Booking sheet data may be stale. Last synchronization was over an hour ago.</p>}
+        <p className="text-xs text-muted-foreground">India time · Unique leads with a logged call, WhatsApp, email, completed follow-up or linked fresh booking in the selected period. Converted leads are distinct linked bookings; {d.unlinked} unlinked booking(s) count toward bookings and sales, not conversions. Sales use recorded booking value after TDS; profit is unchanged. Lead cost is indicative, not deducted from profit. Source: VO Sales FY 26-27. Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}.</p>
       </>}
     </section>
   );
