@@ -116,17 +116,18 @@ function DashboardPage() {
     !roles.includes("sales") &&
     !roles.includes("bd") &&
     !roles.includes("renewals");
-  const [dashView, setDashView] = useState<"fresh" | "renewals" | "command">(
+  const [dashView, setDashView] = useState<"fresh" | "renewals" | "command" | "individual">(
     isRenewalOnly ? "renewals" : "fresh",
   );
 
   // Available views based on role. The admin command center (cross-module KPIs)
   // is admin-only and leads the list for them.
   const availableViews = useMemo(() => {
-    const views: { id: "fresh" | "renewals" | "command"; label: string }[] = [];
+    const views: { id: "fresh" | "renewals" | "command" | "individual"; label: string }[] = [];
     if (isAdmin) views.push({ id: "command", label: "Command Center" });
     if (isAdmin || roles.includes("sales") || roles.includes("bd"))
       views.push({ id: "fresh", label: "Fresh Sales" });
+    if (isAdmin) views.push({ id: "individual", label: "Individual Performance" });
     if (isAdmin || roles.includes("renewals")) views.push({ id: "renewals", label: "Renewals" });
     return views;
   }, [isAdmin, roles]);
@@ -241,6 +242,23 @@ function DashboardPage() {
             <div className="mt-5"><AdminCommandCenter /></div>
           </Suspense>
         </div>
+      </div>
+    );
+  }
+
+  // Admin-only individual view uses the same sheet-backed dashboard as each sales rep.
+  if (dashView === "individual" && isAdmin) {
+    return (
+      <div className="p-5 md:p-10 max-w-[1400px] mx-auto space-y-5">
+        <div className="inline-flex flex-wrap rounded-lg border bg-muted/40 p-1 gap-1" role="group" aria-label="Dashboard view">
+          {availableViews.map(v => (
+            <button key={v.id} onClick={() => setDashView(v.id)} aria-pressed={v.id === dashView}
+              className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${v.id === dashView ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+              {v.label}
+            </button>
+          ))}
+        </div>
+        <SimpleSalesDashboard adminView />
       </div>
     );
   }
