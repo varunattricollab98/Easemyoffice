@@ -23,3 +23,7 @@ verify_jwt = false
 # Invoked by pg_cron with the anon key + CRON_SECRET in the body, not a user JWT.
 [functions.notify-new-leads]
 verify_jwt = false
+
+# Google Apps Script webhook authenticates with a dedicated secret.
+[functions.sync-fresh-sales-sheet]
+verify_jwt = false
