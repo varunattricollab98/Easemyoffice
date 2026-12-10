@@ -83,6 +83,15 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
   if (!allowed) return null;
   const d = stats.data;
   const total = d?.periods.find(p => p.id === "all");
+  const current = d?.months[d.months.length-1];
+  const previous = d?.previousMtd;
+  const growth = (value: number, prior: number, incomplete = false) => {
+    if (incomplete) return { text: "Incomplete", color: "text-amber-600" };
+    if (prior <= 0) return { text: value === prior ? "No change" : "No prior baseline", color: "text-muted-foreground" };
+    const pct = (value-prior)/prior*100;
+    return { text: (pct>0?"+":"")+pct.toFixed(1)+"%", color: pct>0?"text-emerald-600":pct<0?"text-rose-600":"text-muted-foreground" };
+  };
+  const maxSales = Math.max(1,...(d?.months.map(m=>m.missingSales?0:Math.max(0,m.sales))??[]));
   const columns = [
     "Leads received", "Leads catered", "Leads converted", "Bookings", "Conversion rate",
     "Sales", "Profit", "Profit per booking", "Lead cost",
@@ -129,6 +138,44 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
             </table>
           </div>
         </Card>
+        {current && previous && <Card className="rounded-xl shadow-sm overflow-hidden">
+          <div className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="text-base font-semibold">My monthly performance</h2><p className="text-xs text-muted-foreground">Current month vs same dates last month</p></div>
+            <div className="grid grid-cols-3 gap-4 md:gap-8">
+              {[
+                {label:"Sales", value:current.missingSales?"Incomplete":money(current.sales), ...growth(current.sales,previous.sales,!!(current.missingSales||previous.missingSales))},
+                {label:"Profit", value:current.missingProfit?"Incomplete":money(current.profit), ...growth(current.profit,previous.profit,!!(current.missingProfit||previous.missingProfit))},
+                {label:"Bookings", value:String(current.bookings), ...growth(current.bookings,previous.bookings)},
+              ].map(k=><div key={k.label} className="text-xs"><div className="text-muted-foreground">{k.label}</div><div className="font-semibold tabular-nums">{k.value} <span className={k.color+" text-[11px]"}>{k.text}</span></div></div>)}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(200px,1fr)_minmax(0,3fr)]">
+            <div className="px-4 py-2 xl:border-r border-b xl:border-b-0">
+              <div className="text-xs font-medium text-muted-foreground mb-1">Sales trend · 6 months</div>
+              <div className="flex items-end gap-2 h-[104px]" role="img" aria-label="Six-month sales trend, values listed in monthly comparison table">
+                {d.months.map(m=><div key={m.id} className="flex flex-col items-center justify-end flex-1 h-full min-w-0" title={m.label+": "+(m.missingSales?"Incomplete":money(m.sales))}>
+                  <div className="flex-1 w-full flex items-end justify-center"><div className={`w-full max-w-8 rounded-t-sm ${m.missingSales?"bg-muted":m.current?"bg-primary":"bg-primary/35"}`} style={{height:m.missingSales?"2px":Math.max(2,Math.max(0,m.sales)/maxSales*76)+"px"}} /></div>
+                  <span className="text-[10px] text-muted-foreground mt-1 whitespace-nowrap">{m.label.split(" ")[0]}</span>
+                </div>)}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[580px] table-fixed text-xs tabular-nums">
+                <thead className="bg-muted/40 text-muted-foreground"><tr><th scope="col" className="w-[23%] text-left px-3 py-2 font-medium">Metric</th>{d.months.map(m=><th scope="col" key={m.id} className={`text-right px-2 py-2 font-medium ${m.current?"bg-primary/5 text-primary":""}`}>{m.label}{m.current?" MTD":""}</th>)}</tr></thead>
+                <tbody>{[
+                  {label:"Sales", values:d.months.map(m=>m.missingSales?"Incomplete":money(m.sales))},
+                  {label:"Profit", values:d.months.map(m=>m.missingProfit?"Incomplete":money(m.profit))},
+                  {label:"Bookings", values:d.months.map(m=>String(m.bookings))},
+                  {label:"Leads received", values:d.months.map(m=>String(m.received))},
+                  {label:"Leads catered", values:d.months.map(m=>String(m.catered))},
+                  {label:"Leads converted", values:d.months.map(m=>String(m.converted))},
+                  {label:"Conversion rate", values:d.months.map(m=>m.catered?(100*m.converted/m.catered).toFixed(1)+"%":"—")},
+                ].map(metric=><tr key={metric.label} className="border-t"><th scope="row" className="text-left px-3 py-1 font-medium">{metric.label}</th>{metric.values.map((v,i)=><td key={d.months[i].id} className={`text-right px-2 py-1 break-words ${d.months[i].current?"bg-primary/5 font-semibold":""} ${v==="Incomplete"?"text-amber-600":""}`}>{v}</td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          </div>
+          <p className="px-4 py-1.5 text-[11px] text-muted-foreground border-t">Earlier months are full months; current month is month-to-date. Growth compares the same elapsed days. Based on available CRM and sheet history.</p>
+        </Card>}
         {total && (total.missingSales > 0 || total.missingProfit > 0 || d.undated > 0) && <p className="text-xs text-amber-600">Sheet review: {total.missingSales} missing sales amounts, {total.missingProfit} missing profit amounts; {d.undated} undated booking(s) excluded.</p>}
         {Date.now() - new Date(d.lastSynced).getTime() > 60*60_000 && <p className="text-xs text-amber-600">Booking sheet data may be stale.</p>}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Periods overlap; Total counts each unique lead once across available CRM activity and dated sheet history, not the sum of the rows. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
