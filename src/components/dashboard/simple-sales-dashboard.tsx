@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus, CalendarDays, Wallet } from "lucide-react";
+import { toast } from "sonner";
+import { RefreshCw, Users, UserCheck, BriefcaseBusiness, IndianRupee, TrendingUp, Percent, ArrowUpRight, ArrowDownRight, Minus, CalendarDays, Wallet, Download } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -28,6 +29,7 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
   const [draftTo,setDraftTo] = useState(()=>istDate(new Date().toISOString()));
   const [calendarOpen,setCalendarOpen] = useState(false);
   const [monthCount,setMonthCount] = useState(6);
+  const [exporting,setExporting] = useState(false);
   const today = istDate(new Date().toISOString());
   const validRange = !!draftFrom && !!draftTo && draftFrom <= draftTo && draftTo <= today;
   const canSelect = adminView && isAdmin;
@@ -112,7 +114,7 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
         }
       }
       const people=Array.from(groups.entries()).map(([key,g])=>({key,...g,...summarize(rangeFrom,rangeEnd,g.id,g.sheetName)})).sort((a,b)=>b.profit-a.profit);
-      return { periods, months, customResult, previousMtd, people, undated: undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
+      return { periods, months, customResult, previousMtd, people, reportFrom: rangeFrom ? istDate(rangeFrom) : "", reportTo: istDate(new Date(Date.parse(rangeEnd)-1).toISOString()), undated: undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
     },
   });
   if (!allowed) return null;
@@ -129,6 +131,18 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
   const active = period==="custom" ? d?.customResult : d?.periods.find(p => p.id === period);
   const trendMonths = d?.months.slice(-6) ?? [];
   const comparisonMonths = d?.months.slice(-monthCount) ?? [];
+  const downloadReport = async () => {
+    if (!canSelect || !d || !active || !current || !previous || !d.reportFrom || stats.isError || stats.isFetching || exporting) return;
+    const name = team ? "All sales - combined" : agents.data?.find(p=>p.id===selected)?.full_name;
+    if (!name) return;
+    setExporting(true);
+    try {
+      const { downloadSalesPerformanceReport } = await import("@/lib/sales-performance-report");
+      await downloadSalesPerformanceReport({name, from:d.reportFrom,to:d.reportTo,lastSynced:d.lastSynced,generatedAt:new Date().toISOString(),summary:active,months:comparisonMonths.map(m=>({...m,label:m.label+(m.current?" MTD":"")})),people:team?d.people.map(p=>({...p,label:p.name})):[],monthToDate:current,priorMonthToDate:previous,undated:d.undated,leadCost:LEAD_COST,team});
+    } catch {
+      toast.error("Unable to generate the report. Please try again.");
+    } finally { setExporting(false); }
+  };
   const maxSales = Math.max(1,...(trendMonths.map(m=>m.missingSales?0:Math.abs(m.sales))));
   const hasSales = trendMonths.some(m=>!m.missingSales && m.sales!==0);
   const hasNegativeSales = trendMonths.some(m=>!m.missingSales && m.sales<0);
@@ -169,6 +183,7 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
               </PopoverContent>
             </Popover>
           </div>
+          {canSelect && <Button variant="outline" size="sm" disabled={!d || !active || !current || !previous || !d.reportFrom || stats.isFetching || stats.isError || exporting || (!team && !agents.data?.some(p=>p.id===selected && p.full_name))} onClick={downloadReport}><Download className="h-4 w-4 mr-1.5" aria-hidden="true"/>{exporting?"Generating...":"Download PDF"}</Button>}
           <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh performance" disabled={!uid || stats.isFetching} onClick={() => stats.refetch()}><RefreshCw className={"h-4 w-4 "+(stats.isFetching?"animate-spin":"")} /></Button>
         </div>
       </div>
