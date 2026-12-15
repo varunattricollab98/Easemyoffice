@@ -247,7 +247,7 @@ function DashboardPage() {
   }
 
   // Admin-only individual view uses the same sheet-backed dashboard as each sales rep.
-  if (dashView === "individual" && isAdmin) {
+  if ((dashView === "fresh" || dashView === "individual") && isAdmin) {
     return (
       <div className="p-5 md:p-10 max-w-[1400px] mx-auto space-y-5">
         <div className="inline-flex flex-wrap rounded-lg border bg-muted/40 p-1 gap-1" role="group" aria-label="Dashboard view">
@@ -258,7 +258,7 @@ function DashboardPage() {
             </button>
           ))}
         </div>
-        <SimpleSalesDashboard adminView />
+        <SimpleSalesDashboard key={dashView} adminView teamDefault={dashView === "fresh"} />
       </div>
     );
   }
