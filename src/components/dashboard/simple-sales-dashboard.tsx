@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { leadPeriodBounds } from "@/lib/lead-periods";
 import { fetchAllReportRows } from "@/lib/report-pagination";
 import { PendingLeadAlerts } from "@/components/dashboard/pending-lead-alerts";
-type SheetBooking = { booking_id: string; booking_date: string; lead_id: string | null; sales_amount: number | null; profit: number | null; vo_status: string | null };
+type SheetBooking = { booking_id: string; sales_agent_id: string | null; sheet_agent: string; booking_date: string; lead_id: string | null; sales_amount: number | null; profit: number | null; vo_status: string | null };
 // Reporting tables were added separately from the generated CRM types.
 const reportingDb = supabase as any;
 
@@ -19,9 +19,9 @@ const PERIODS = [{ id: "today", label: "Today" }, { id: "this_week", label: "Thi
 const money = (value: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
 const istDate = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(0, 10);
 
-export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolean }) {
+export function SimpleSalesDashboard({ adminView = false, teamDefault = false }: { adminView?: boolean; teamDefault?: boolean }) {
   const { user, profile, isAdmin, roles } = useAuth();
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(teamDefault ? "team" : "");
   const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"] | "custom">("this_month");
   const [custom, setCustom] = useState({from:"",to:""});
   const [draftFrom,setDraftFrom] = useState(()=>istDate(leadPeriodBounds("this_month")!.from));
@@ -42,30 +42,37 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     },
   });
   const uid = canSelect ? selected : user?.id;
+  const team = canSelect && selected === "team";
   const allowed = canSelect || (!isAdmin && roles.includes("sales"));
   const stats = useQuery({
-    queryKey: ["simple-sales-performance", user?.id, uid, "date-comparison-v2", custom.from, custom.to],
-    enabled: allowed && !!uid && !!user,
+    queryKey: ["simple-sales-performance", user?.id, uid, "team-comparison-v3", custom.from, custom.to, period, team ? agents.data?.map(p=>p.id).join(",") : ""],
+    enabled: allowed && !!uid && !!user && (!team || !!agents.data),
     refetchInterval: 30_000,
     queryFn: async () => {
       if (!uid) throw new Error("Select a salesperson");
+      const teamIds = agents.data?.map(p=>p.id) ?? [];
+      if (team && !agents.data) throw new Error("Sales team not loaded");
       const now = new Date();
       const { until } = leadPeriodBounds("today", now)!;
+      const activityQuery = () => supabase.from("lead_activities").select("id, lead_id, actor_id, type, title, created_at").in("type", ["call", "whatsapp", "email", "followup"]).lt("created_at", until);
+      const bookingQuery = () => reportingDb.from("fresh_sales_sheet_bookings").select("booking_id, sales_agent_id, sheet_agent, booking_date, lead_id, sales_amount, profit, vo_status").lt("booking_date", istDate(until));
+      const leadQuery = () => supabase.from("leads").select("id, assigned_to, created_by, created_at").lt("created_at",until);
+      const undatedQuery = reportingDb.from("fresh_sales_sheet_bookings").select("booking_id",{count:"exact",head:true}).is("booking_date",null);
       const [activities, bookingRows, sync, undated, receivedLeads] = await Promise.all([
-        fetchAllReportRows((start, end) => supabase.from("lead_activities").select("id, lead_id, type, title, created_at").eq("actor_id", uid).in("type", ["call", "whatsapp", "email", "followup"]).lt("created_at", until).order("id").range(start,end)),
-        fetchAllReportRows<SheetBooking>((start,end) => reportingDb.from("fresh_sales_sheet_bookings").select("booking_id, booking_date, lead_id, sales_amount, profit, vo_status").eq("sales_agent_id", uid).lt("booking_date", istDate(until)).order("booking_id").range(start,end)),
+        fetchAllReportRows((start, end) => (team ? activityQuery().in("actor_id",teamIds) : activityQuery().eq("actor_id",uid)).order("id").range(start,end)),
+        fetchAllReportRows<SheetBooking>((start,end) => (team ? bookingQuery() : bookingQuery().eq("sales_agent_id",uid)).order("booking_id").range(start,end)),
         reportingDb.from("fresh_sales_sheet_sync_state").select("last_synced_at").eq("singleton",true).single(),
-        reportingDb.from("fresh_sales_sheet_bookings").select("booking_id",{count:"exact",head:true}).eq("sales_agent_id",uid).is("booking_date",null),
-        fetchAllReportRows((start,end) => supabase.from("leads").select("id, created_at").or(`assigned_to.eq.${uid},and(assigned_to.is.null,created_by.eq.${uid})`).lt("created_at",until).order("id").range(start,end)),
+        team ? undatedQuery : undatedQuery.eq("sales_agent_id",uid),
+        fetchAllReportRows((start,end) => (team ? leadQuery() : leadQuery().or(`assigned_to.eq.${uid},and(assigned_to.is.null,created_by.eq.${uid})`)).order("id").range(start,end)),
       ]);
       if (sync.error || undated.error || !sync.data?.last_synced_at) throw new Error("Booking sheet has not synced");
       const eligibleBookings = bookingRows.filter(b => !/^(cancelled|canceled)$/i.test(b.vo_status?.trim() ?? ""));
       const eligibleActivities = activities.filter(a => ["call","whatsapp","email"].includes(a.type) || (a.type === "followup" && a.title === "Follow-up completed"));
-      const summarize = (from?: string, end = until) => {
+      const summarize = (from?: string, end = until, owner?: string, sheetName?: string) => {
         const inPeriod = (date: string) => (!from || Date.parse(date) >= Date.parse(from)) && Date.parse(date) < Date.parse(end);
-        const bookings = eligibleBookings.filter(b => (!from || b.booking_date >= istDate(from)) && b.booking_date < istDate(end));
-        const touches = eligibleActivities.filter(a => inPeriod(a.created_at));
-        const received = receivedLeads.filter(l => inPeriod(l.created_at)).length;
+        const bookings = eligibleBookings.filter(b => (!owner || (owner==="unmapped" ? !b.sales_agent_id && (b.sheet_agent||"Unassigned")===sheetName : b.sales_agent_id===owner)) && (!from || b.booking_date >= istDate(from)) && b.booking_date < istDate(end));
+        const touches = eligibleActivities.filter(a => (!owner || a.actor_id===owner) && inPeriod(a.created_at));
+        const received = receivedLeads.filter(l => (!owner || (l.assigned_to??l.created_by)===owner) && inPeriod(l.created_at)).length;
         const handled = new Set(touches.map(a => a.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
         const converted = new Set(bookings.map(b => b.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
         converted.forEach(id => handled.add(id));
@@ -91,7 +98,18 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
       });
       const previousDays = new Date(Date.UTC(y,m,0)).getUTCDate();
       const previousMtd = summarize(boundary(m-1), boundary(m-1, Math.min(day,previousDays)+1));
-      return { periods, months, customResult, previousMtd, undated: undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
+      const rangeFrom = period==="custom" && custom.from ? new Date(custom.from+"T00:00:00+05:30").toISOString() : leadPeriodBounds(period,now)?.from;
+      const rangeEnd = period==="custom" && custom.to ? new Date(Date.parse(custom.to+"T00:00:00+05:30")+86_400_000).toISOString() : until;
+      const groups = new Map<string,{id:string,name:string,sheetName?:string}>();
+      if(team){
+        for(const p of agents.data??[]) groups.set(p.id,{id:p.id,name:p.full_name||"Unnamed salesperson"});
+        for(const b of eligibleBookings){
+          const key=b.sales_agent_id||"unmapped:"+ (b.sheet_agent||"Unassigned");
+          if(!groups.has(key))groups.set(key,{id:b.sales_agent_id||"unmapped",name:b.sheet_agent||"Unassigned",sheetName:b.sheet_agent||"Unassigned"});
+        }
+      }
+      const people=Array.from(groups.entries()).map(([key,g])=>({key,...g,...summarize(rangeFrom,rangeEnd,g.id,g.sheetName)})).sort((a,b)=>b.profit-a.profit);
+      return { periods, months, customResult, previousMtd, people, undated: undated.count ?? 0, lastSynced: String(sync.data.last_synced_at) };
     },
   });
   if (!allowed) return null;
@@ -130,11 +148,11 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{canSelect ? "Individual sales dashboard" : "My Sales Dashboard"}</h1>
-          <p className="text-sm text-muted-foreground">{canSelect ? (agents.data?.find(p=>p.id===selected)?.full_name || "Select a salesperson") : `Welcome, ${profile?.full_name || "Sales"}`}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{team ? "Team Sales Dashboard" : canSelect ? "Individual sales dashboard" : "My Sales Dashboard"}</h1>
+          <p className="text-sm text-muted-foreground">{team ? "All fresh sales bookings · Live Google Sheet" : canSelect ? (agents.data?.find(p=>p.id===selected)?.full_name || "Select a salesperson") : `Welcome, ${profile?.full_name || "Sales"}`}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canSelect && <Select value={selected} onValueChange={setSelected}><SelectTrigger className="w-52"><SelectValue placeholder="Select salesperson" /></SelectTrigger><SelectContent>{agents.data?.map(p => <SelectItem key={p.id} value={p.id}>{p.full_name || p.id}</SelectItem>)}</SelectContent></Select>}
+          {canSelect && <Select value={selected} onValueChange={setSelected}><SelectTrigger className="w-52"><SelectValue placeholder="Select salesperson" /></SelectTrigger><SelectContent>{teamDefault && <SelectItem value="team">All sales — combined</SelectItem>}{agents.data?.map(p => <SelectItem key={p.id} value={p.id}>{p.full_name || p.id}</SelectItem>)}</SelectContent></Select>}
           <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-1" role="group" aria-label="Performance period">
             {PERIODS.filter(p=>p.id!=="all").map(p=><Button key={p.id} variant="ghost" size="sm" aria-pressed={period===p.id} onClick={()=>setPeriod(p.id)} className={`h-7 px-2.5 text-xs rounded-md ${period===p.id?"bg-background shadow-sm text-foreground font-semibold":"text-muted-foreground"}`}>{p.label}</Button>)}
             <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
@@ -166,7 +184,7 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
             <div className="flex justify-between items-center gap-2 sm:border-l sm:pl-4"><span className="text-muted-foreground">Profit per booking</span><strong className="tabular-nums">{active.missingProfit?"Incomplete":active.bookings?money(active.profit/active.bookings):"—"}</strong></div>
           </div>
         </div>
-        {uid && user?.id && <PendingLeadAlerts key={uid} uid={uid} viewerId={user.id} />}
+        {!team && uid && user?.id && <PendingLeadAlerts key={uid} uid={uid} viewerId={user.id} />}
         <div className="space-y-2">
           <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1"><h2 className="text-sm font-semibold">This month’s performance</h2><span className="text-xs text-muted-foreground">Compared with the same dates last month</span></div>
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,1.15fr)_minmax(0,3fr)] gap-3">
@@ -198,14 +216,19 @@ export function SimpleSalesDashboard({ adminView = false }: { adminView?: boolea
           <div className="px-4 py-2.5 flex flex-wrap justify-between items-center gap-1"><h2 className="text-sm font-semibold">{monthCount}-month comparison</h2><div className="flex items-center gap-2 flex-wrap"><span className="text-[11px] text-muted-foreground">Rolling period · Current month to date</span><Select value={String(monthCount)} onValueChange={v=>setMonthCount(Number(v))}><SelectTrigger className="h-7 w-28 text-xs" aria-label="Number of comparison months"><SelectValue/></SelectTrigger><SelectContent>{Array.from({length:19},(_,i)=>i+6).map(n=><SelectItem key={n} value={String(n)}>{n} months</SelectItem>)}</SelectContent></Select></div></div>
           <div className="overflow-auto max-h-[255px]">
             <table className="w-full min-w-[740px] text-xs tabular-nums">
-              <thead className="sticky top-0 z-10 bg-card text-muted-foreground"><tr>{["Month","Leads received","Catered","Converted","Bookings","Conversion","Sales","Profit"].map((k,i)=><th scope="col" key={k} className={`px-3 py-2 font-medium whitespace-nowrap ${i===0?"text-left":"text-right"}`}>{k}</th>)}</tr></thead>
+              <thead className="sticky top-0 z-10 bg-card text-muted-foreground"><tr>{["Month","Leads received","Catered","Converted","Bookings","Conversion","Sales","Profit",...(team?["Lead cost"]:[])].map((k,i)=><th scope="col" key={k} className={`px-3 py-2 font-medium whitespace-nowrap ${i===0?"text-left":"text-right"}`}>{k}</th>)}</tr></thead>
               <tbody>{comparisonMonths.map(m=><tr key={m.id} className={m.current?"bg-primary/5 font-semibold":"hover:bg-muted/20"}>
                 <th scope="row" className={`text-left px-3 py-1.5 whitespace-nowrap font-medium ${m.current?"text-primary":""}`}>{m.label}{m.current?" · MTD":""}</th>
-                {[String(m.received),String(m.catered),String(m.converted),String(m.bookings),rate(m.catered,m.converted),m.missingSales?"Incomplete":money(m.sales),m.missingProfit?"Incomplete":money(m.profit)].map((v,i)=><td key={i} className={`text-right px-3 py-1.5 whitespace-nowrap ${v==="Incomplete"?"text-amber-600":i===6?"text-emerald-600":""}`}>{v}</td>)}
+                {[String(m.received),String(m.catered),String(m.converted),String(m.bookings),rate(m.catered,m.converted),m.missingSales?"Incomplete":money(m.sales),m.missingProfit?"Incomplete":money(m.profit),...(team?[money(m.received*LEAD_COST)]:[])].map((v,i)=><td key={i} className={`text-right px-3 py-1.5 whitespace-nowrap ${v==="Incomplete"?"text-amber-600":i===6?"text-emerald-600":""}`}>{v}</td>)}
               </tr>)}</tbody>
             </table>
           </div>
         </Card>
+        {team && <Card className="rounded-xl shadow-sm overflow-hidden border-border/60">
+          <div className="px-4 py-3 flex flex-wrap justify-between items-center gap-2"><h2 className="text-sm font-semibold">Performance by salesperson</h2><span className="text-xs text-muted-foreground">Selected dates · ranked by recorded profit</span></div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[800px] text-xs tabular-nums"><thead className="bg-muted/40 text-muted-foreground"><tr>{["Salesperson","Leads","Catered","Converted","Bookings","Sales","Profit","Lead cost","Conversion"].map((k,i)=><th key={k} className={`px-3 py-2 ${i?"text-right":"text-left"} font-medium`}>{k}</th>)}</tr></thead><tbody>{d.people.map(p=><tr key={p.key} className="border-t border-border/40"><th scope="row" className="text-left px-3 py-2 font-medium">{p.id!=="unmapped" && agents.data?.some(a=>a.id===p.id)?<button className="text-primary hover:underline" onClick={()=>setSelected(p.id)}>{p.name}</button>:p.name}</th>{[p.received,p.catered,p.converted,p.bookings,p.missingSales?"Incomplete":money(p.sales),p.missingProfit?"Incomplete":money(p.profit),money(p.received*LEAD_COST),rate(p.catered,p.converted)].map((v,i)=><td key={i} className="text-right px-3 py-2 whitespace-nowrap">{v}</td>)}</tr>)}</tbody></table></div>
+          <div className="px-4 py-2 text-[11px] text-muted-foreground">Includes historical and unmapped sheet agents; team lead counts include all CRM leads, while activity counts reflect sales-role staff. Distinct team conversions are not a sum of individual percentages.</div>
+        </Card>}
         {total && (total.missingSales > 0 || total.missingProfit > 0 || d.undated > 0) && <p className="text-xs text-amber-600">Sheet review: {total.missingSales} missing sales amounts, {total.missingProfit} missing profit amounts; {d.undated} undated booking(s) excluded.</p>}
         {Date.now() - new Date(d.lastSynced).getTime() > 60*60_000 && <p className="text-xs text-amber-600">Booking sheet data may be stale.</p>}
         <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-muted-foreground"><span>India time · Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Custom dates are inclusive and use India time. Monthly comparison rolls forward automatically; historical figures reflect available CRM and sheet records. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
