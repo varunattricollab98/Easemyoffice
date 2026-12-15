@@ -50,7 +50,6 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
     refetchInterval: 30_000,
     queryFn: async () => {
       if (!uid) throw new Error("Select a salesperson");
-      const teamIds = agents.data?.map(p=>p.id) ?? [];
       if (team && !agents.data) throw new Error("Sales team not loaded");
       const now = new Date();
       const { until } = leadPeriodBounds("today", now)!;
@@ -59,7 +58,7 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
       const leadQuery = () => supabase.from("leads").select("id, assigned_to, created_by, created_at").lt("created_at",until);
       const undatedQuery = reportingDb.from("fresh_sales_sheet_bookings").select("booking_id",{count:"exact",head:true}).is("booking_date",null);
       const [activities, bookingRows, sync, undated, receivedLeads] = await Promise.all([
-        fetchAllReportRows((start, end) => (team ? activityQuery().in("actor_id",teamIds) : activityQuery().eq("actor_id",uid)).order("id").range(start,end)),
+        fetchAllReportRows((start, end) => (team ? activityQuery() : activityQuery().eq("actor_id",uid)).order("id").range(start,end)),
         fetchAllReportRows<SheetBooking>((start,end) => (team ? bookingQuery() : bookingQuery().eq("sales_agent_id",uid)).order("booking_id").range(start,end)),
         reportingDb.from("fresh_sales_sheet_sync_state").select("last_synced_at").eq("singleton",true).single(),
         team ? undatedQuery : undatedQuery.eq("sales_agent_id",uid),
@@ -71,7 +70,7 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
       const summarize = (from?: string, end = until, owner?: string, sheetName?: string) => {
         const inPeriod = (date: string) => (!from || Date.parse(date) >= Date.parse(from)) && Date.parse(date) < Date.parse(end);
         const bookings = eligibleBookings.filter(b => (!owner || (owner==="unmapped" ? !b.sales_agent_id && (b.sheet_agent||"Unassigned")===sheetName : b.sales_agent_id===owner)) && (!from || b.booking_date >= istDate(from)) && b.booking_date < istDate(end));
-        const touches = eligibleActivities.filter(a => (!owner || a.actor_id===owner) && inPeriod(a.created_at));
+        const touches = eligibleActivities.filter(a => (!owner || (owner!=="unmapped" && a.actor_id===owner)) && inPeriod(a.created_at));
         const received = receivedLeads.filter(l => (!owner || (l.assigned_to??l.created_by)===owner) && inPeriod(l.created_at)).length;
         const handled = new Set(touches.map(a => a.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
         const converted = new Set(bookings.map(b => b.lead_id).filter((id): id is string => typeof id === "string" && id.length > 0));
@@ -103,9 +102,13 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
       const groups = new Map<string,{id:string,name:string,sheetName?:string}>();
       if(team){
         for(const p of agents.data??[]) groups.set(p.id,{id:p.id,name:p.full_name||"Unnamed salesperson"});
+        for(const l of receivedLeads){
+          const id=l.assigned_to??l.created_by;
+          if(id && !groups.has(id)) groups.set(id,{id,name:"Other CRM owner"});
+        }
         for(const b of eligibleBookings){
           const key=b.sales_agent_id||"unmapped:"+ (b.sheet_agent||"Unassigned");
-          if(!groups.has(key))groups.set(key,{id:b.sales_agent_id||"unmapped",name:b.sheet_agent||"Unassigned",sheetName:b.sheet_agent||"Unassigned"});
+          if(!groups.has(key)||groups.get(key)?.name==="Other CRM owner")groups.set(key,{id:b.sales_agent_id||"unmapped",name:b.sheet_agent||"Unassigned",sheetName:b.sheet_agent||"Unassigned"});
         }
       }
       const people=Array.from(groups.entries()).map(([key,g])=>({key,...g,...summarize(rangeFrom,rangeEnd,g.id,g.sheetName)})).sort((a,b)=>b.profit-a.profit);
@@ -224,14 +227,15 @@ export function SimpleSalesDashboard({ adminView = false, teamDefault = false }:
             </table>
           </div>
         </Card>
+        {team && <Card className="rounded-xl shadow-sm border-border/60"><CardContent className="p-4 space-y-3"><div><h2 className="text-sm font-semibold">Team performance comparison</h2><p className="text-xs text-muted-foreground">Sales and profit · Selected dates</p></div><div className="flex gap-4 text-xs text-muted-foreground"><span className="flex items-center gap-1"><span className="h-2 w-2 rounded bg-primary"/>Sales</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded bg-emerald-500"/>Profit</span></div>{d.people.filter(p=>p.bookings>0||p.received>0).map(p=>{const max=Math.max(1,...d.people.flatMap(x=>[Math.abs(x.sales),Math.abs(x.profit)]));return <div key={p.key} className="grid grid-cols-[minmax(80px,120px)_1fr] gap-2 items-center text-xs"><span className="truncate font-medium">{p.name}</span><div className="space-y-1">{[{value:p.sales,missing:p.missingSales,tone:"bg-primary/70"},{value:p.profit,missing:p.missingProfit,tone:"bg-emerald-500"}].map((v,i)=><div key={i} className="flex gap-2 items-center"><div className="flex-1 bg-muted rounded-full h-2 overflow-hidden">{!v.missing&&<div className={`h-full rounded-full ${v.value<0?"bg-rose-500":v.tone}`} style={{width:Math.abs(v.value)/max*100+"%"}}/>}</div><span className="w-28 text-right tabular-nums">{v.missing?"Incomplete":money(v.value)}</span></div>)}</div></div>})}</CardContent></Card>}
         {team && <Card className="rounded-xl shadow-sm overflow-hidden border-border/60">
           <div className="px-4 py-3 flex flex-wrap justify-between items-center gap-2"><h2 className="text-sm font-semibold">Performance by salesperson</h2><span className="text-xs text-muted-foreground">Selected dates · ranked by recorded profit</span></div>
           <div className="overflow-x-auto"><table className="w-full min-w-[800px] text-xs tabular-nums"><thead className="bg-muted/40 text-muted-foreground"><tr>{["Salesperson","Leads","Catered","Converted","Bookings","Sales","Profit","Lead cost","Conversion"].map((k,i)=><th key={k} className={`px-3 py-2 ${i?"text-right":"text-left"} font-medium`}>{k}</th>)}</tr></thead><tbody>{d.people.map(p=><tr key={p.key} className="border-t border-border/40"><th scope="row" className="text-left px-3 py-2 font-medium">{p.id!=="unmapped" && agents.data?.some(a=>a.id===p.id)?<button className="text-primary hover:underline" onClick={()=>setSelected(p.id)}>{p.name}</button>:p.name}</th>{[p.received,p.catered,p.converted,p.bookings,p.missingSales?"Incomplete":money(p.sales),p.missingProfit?"Incomplete":money(p.profit),money(p.received*LEAD_COST),rate(p.catered,p.converted)].map((v,i)=><td key={i} className="text-right px-3 py-2 whitespace-nowrap">{v}</td>)}</tr>)}</tbody></table></div>
-          <div className="px-4 py-2 text-[11px] text-muted-foreground">Includes historical and unmapped sheet agents; team lead counts include all CRM leads, while activity counts reflect sales-role staff. Distinct team conversions are not a sum of individual percentages.</div>
+          <div className="px-4 py-2 text-[11px] text-muted-foreground">Includes historical and unmapped sheet agents. Team lead counts include all CRM leads and logged contact activity; unique leads are counted once in team totals even if handled by several people.</div>
         </Card>}
         {total && (total.missingSales > 0 || total.missingProfit > 0 || d.undated > 0) && <p className="text-xs text-amber-600">Sheet review: {total.missingSales} missing sales amounts, {total.missingProfit} missing profit amounts; {d.undated} undated booking(s) excluded.</p>}
         {Date.now() - new Date(d.lastSynced).getTime() > 60*60_000 && <p className="text-xs text-amber-600">Booking sheet data may be stale.</p>}
-        <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-muted-foreground"><span>India time · Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Custom dates are inclusive and use India time. Monthly comparison rolls forward automatically; historical figures reflect available CRM and sheet records. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses newly entered leads currently assigned to this salesperson, or created by them if unassigned, by creation date. Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
+        <div className="flex flex-wrap items-start justify-between gap-2 text-[11px] text-muted-foreground"><span>India time · Source: VO Sales FY 26-27 · Last synced: {new Date(d.lastSynced).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</span><details><summary className="cursor-pointer">How figures are calculated</summary><p className="mt-2 max-w-xl">Custom dates are inclusive and use India time. Monthly comparison rolls forward automatically; historical figures reflect available CRM and sheet records. {total?.unlinked ?? 0} unlinked bookings contribute to bookings and financial figures, not conversions. Sales are recorded after TDS. Lead cost uses leads created in the selected period (all CRM leads in combined view; current owner or creator if unassigned in individual view). Reassignment can change historical attribution. Lead cost is not deducted from profit. Undated and cancelled bookings are excluded.</p></details></div>
       </>}
     </section>
   );
